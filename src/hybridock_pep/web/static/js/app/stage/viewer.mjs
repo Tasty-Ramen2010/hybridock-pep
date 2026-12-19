@@ -115,8 +115,9 @@ class MolViewer {
     this.showInteractions = true;
     this.box = null;
     this.showBox = false;
-    this._surfToken = 0; // a surface arrives after its restyle; this drops the ones that are out of date
+    this._surfToken = 0; // a surface is computed in the background; this drops the ones that arrive too late
     this.onPick = null;
+    this._chainOrder = new Map(); // chain id -> the colour it was given, in the order the chains turned up
 
     this.el.addEventListener('dblclick', () => this.resetView());
     this._bindPicking();
@@ -133,13 +134,17 @@ class MolViewer {
     this.v.render();
   }
 
-  /** Swap the peptide pose. `focus` glides the camera to the pocket instead of jumping. */
+  /**
+   * Swap the peptide pose. `focus` glides the camera back onto the whole complex instead of cutting:
+   * a pose switch should read as a change of pose, not a flight into the pocket (that is what the
+   * Focus pocket button is for), so the frame stays wide and the move is short.
+   */
   setPeptide(pdbText, { focus = false } = {}) {
     if (this.peptide) this.v.removeModel(this.peptide);
     this.peptide = pdbText ? this.v.addModel(pdbText, 'pdb') : null;
     this.contacts = null; //   the lines belong to the pose that has just left
     this._restyle();
-    if (focus) this.focusPocket();
+    if (focus) this.v.zoomTo({}, 450);
     this.v.render();
   }
 
@@ -180,7 +185,12 @@ class MolViewer {
     if (mode === 'ss') return (atom) => SS_COLOR[atom.ss] || SS_COLOR.c;
     if (mode === 'chain') {
       if (role === 'peptide') return () => PEPTIDE_COLOR;
-      return (atom) => CHAIN_COLORS[(atom.chain || 'A').charCodeAt(0) % CHAIN_COLORS.length];
+      const order = this._chainOrder;
+      return (atom) => {
+        const c = atom.chain || '';
+        if (!order.has(c)) order.set(c, order.size);
+        return CHAIN_COLORS[order.get(c) % CHAIN_COLORS.length];
+      };
     }
     if (mode === 'contact') {
       if (role === 'peptide') return () => PEPTIDE_COLOR;
@@ -206,6 +216,7 @@ class MolViewer {
 
   _restyle() {
     const v = this.v;
+    const gen = ++this._surfToken; // anything still being computed for an older look is now out of date
     for (const s of this.surfaces) { try { v.removeSurface(s); } catch { /* already gone */ } }
     this.surfaces = [];
     for (const s of this.shapes) { try { v.removeShape(s); } catch { /* already gone */ } }
@@ -217,10 +228,10 @@ class MolViewer {
     if (this.receptor) {
       const sel = { model: this.receptor };
       v.setStyle(sel, this._spec(this.style.receptor, 'receptor'));
-      if (this.style.receptor === 'surface') this._addSurface(sel);
+      if (this.style.receptor === 'surface') this._addSurface(sel, gen);
     }
     if (this.peptide) v.setStyle({ model: this.peptide }, this._spec(this.style.peptide, 'peptide'));
-    if (this.peptide && this.style.peptide === 'surface') this._addSurface({ model: this.peptide });
+    if (this.peptide && this.style.peptide === 'surface') this._addSurface({ model: this.peptide }, gen);
     if (this.ghost) v.setStyle({ model: this.ghost }, this._spec('sticks', 'ghost'));
 
     if (this.showInteractions) this._drawInteractions();
@@ -233,8 +244,7 @@ class MolViewer {
    * surface tinted per residue turns to mud at this opacity, and the cartoon under it carries the
    * colour mode anyway.
    */
-  _addSurface(sel) {
-    const token = ++this._surfToken;
+  _addSurface(sel, token) {
     try {
       const handle = this.v.addSurface(this.lib.SurfaceType.VDW, SURFACE_STYLE, sel, sel);
       const keep = (h) => {
@@ -285,7 +295,7 @@ class MolViewer {
     this.shapes.push(this.v.addBox({
       center: { x: center[0], y: center[1], z: center[2] },
       dimensions: { w: size, h: size, d: size },
-      color: '#0071e3', opacity: 0.1, wireframe: true,
+      color: '#0071e3', opacity: 0.85, wireframe: true, linewidth: 2,
     }));
   }
 

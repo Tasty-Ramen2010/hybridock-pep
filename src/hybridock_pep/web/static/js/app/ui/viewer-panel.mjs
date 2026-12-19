@@ -81,7 +81,8 @@ export async function mountViewer({ result, adapter, toast, onPoseChange }) {
     h('div', { class: 'viewer-bar-tail' },
       interactionsChip,
       toggle('30 Å box', false, (on) => { viewer.setBoxVisible(on); paintLegend(); }),
-      h('button', { class: 'btn sm', type: 'button', title: 'Reset view', onClick: () => viewer.resetView() }, icon('history', 15), 'Reset view'),
+      h('button', { class: 'btn sm', type: 'button', onClick: () => viewer.focusPocket() }, icon('zap', 15), 'Focus pocket'),
+      h('button', { class: 'btn sm', type: 'button', onClick: () => viewer.resetView() }, icon('history', 15), 'Reset view'),
       h('button', { class: 'btn sm', type: 'button', onClick: savePNG }, icon('download', 15), 'Save PNG'),
       h('button', { class: 'btn sm', type: 'button', onClick: toggleFullscreen }, icon('columns', 15), 'Fullscreen')));
 
