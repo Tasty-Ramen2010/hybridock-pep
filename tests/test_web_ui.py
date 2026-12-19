@@ -179,6 +179,65 @@ def test_the_ui_examples_match_the_servers_validated_examples() -> None:
 
 
 # --------------------------------------------------------------------------- #
+#  the 3D viewer (3Dmol.js is vendored: it must work with no network)
+# --------------------------------------------------------------------------- #
+
+VENDOR = STATIC / "vendor"
+
+
+def test_the_viewer_library_is_vendored_not_fetched_from_a_cdn() -> None:
+    """At a science fair there is no Wi-Fi. Nothing the page loads may point off this machine."""
+    assert (VENDOR / "3Dmol-min.js").is_file()
+    assert (VENDOR / "3Dmol-LICENSE.txt").is_file()
+    sources = [p.read_text(encoding="utf-8") for p in APP_JS.rglob("*.mjs")]
+    sources.append((WEB / "index.html").read_text(encoding="utf-8"))
+    for text in sources:
+        for host in ("cdn.jsdelivr.net", "unpkg.com", "3dmol.csb.pitt.edu", "cdnjs"):
+            assert host not in text, f"the app must not load {host}"
+    viewer = (APP_JS / "stage" / "viewer.mjs").read_text(encoding="utf-8")
+    assert "vendor/3Dmol-min.js" in viewer
+
+
+def test_the_vendored_library_keeps_its_licence_on_the_record() -> None:
+    notice = (REPO / "NOTICE.md").read_text(encoding="utf-8")
+    assert "3Dmol" in notice and "BSD-3-Clause" in notice
+    assert "vendor/3Dmol-min.js" in notice
+    assert "BSD-3-Clause" in (VENDOR / "3Dmol-LICENSE.txt").read_text(encoding="utf-8")
+
+
+def test_the_vendored_library_is_served_as_javascript(live_server: str) -> None:
+    status, ctype, body = _get(live_server, "/static/vendor/3Dmol-min.js")
+    assert status == 200 and len(body) > 100_000
+    assert "javascript" in ctype, f"served as {ctype!r}: the browser would refuse to run it"
+
+
+def test_the_results_screen_keeps_the_canvas_stage_as_its_fallback() -> None:
+    """If 3Dmol or WebGL is unavailable the old stage must still draw the result, so neither may go."""
+    results = (APP_JS / "ui" / "results.mjs").read_text(encoding="utf-8")
+    assert "mountViewer" in results and "stage.setDockPose" in results
+    assert (APP_JS / "stage" / "stage.mjs").is_file()
+    viewer = (APP_JS / "stage" / "viewer.mjs").read_text(encoding="utf-8")
+    assert "return null" in viewer  # createMolViewer resolves to null instead of throwing
+
+
+def test_the_viewers_residue_classes_match_the_scorers() -> None:
+    """"Colour by residue type" claims to be the scorer's own typing; keep the two tables in step."""
+    from hybridock_pep.scoring import interaction_map as im
+
+    js = (APP_JS / "stage" / "viewer.mjs").read_text(encoding="utf-8")
+
+    def js_set(name: str) -> set:
+        body = re.search(rf"const {name} = \[(.*?)\]", js, re.S)
+        assert body, f"{name} is no longer declared the way this test reads it"
+        return set(re.findall(r"'([A-Z]{3})'", body.group(1)))
+
+    assert js_set("POS_RES") == im._POS_RES
+    assert js_set("NEG_RES") == im._NEG_RES
+    assert js_set("POL_RES") == im._POL_RES
+    assert js_set("AROM_RES") == im._AROM_RES
+
+
+# --------------------------------------------------------------------------- #
 #  packaging
 # --------------------------------------------------------------------------- #
 

@@ -279,6 +279,23 @@ def live_server():
         httpd.server_close()
 
 
+@pytest.fixture()
+def server_with_jobs():
+    """Like `live_server`, but it also hands back the JobManager so a test can register a finished run."""
+    manager = server.JobManager()
+    handler = type("TestHandler", (server.StudioHandler,), {"manager": manager})
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{port}", manager
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def get(base: str, path: str) -> tuple[int, bytes]:
     try:
         with urllib.request.urlopen(base + path, timeout=10) as resp:
@@ -611,6 +628,71 @@ def test_poses_of_an_input_poses_run_are_found_in_the_input_folder(tmp_path):
     assert server._find_pose(out, "pose_3.pdb", src) == out / "poses" / "pose_3.pdb"  # the run's own copy wins
     assert server._find_pose(out, "../saved/pose_3.pdb", src) is None  # names only, never paths
     assert server._find_pose(out, "", src) is None
+
+
+# --- contacts for the 3D viewer ---------------------------------------------------------------------------------
+
+def test_pose_contacts_finds_the_p53_pocket_of_mdm2() -> None:
+    """The crystal complex shipped with the examples must give MDM2's known p53 pocket, not a guess.
+
+    These are residues of MDM2's p53 cleft that the crystal peptide really touches within 4 A
+    (Leu54, Gly58, Ile61, Met62, Gln72, His73, Val93, His96, Tyr100). If the parser, the receptor
+    numbering or the cutoff drifts, this list is what changes.
+    """
+    receptor = server._example_receptor("pdbs/1YCR_mdm2.pdb")
+    pose = server._example_receptor("pdbs/1YCR_peptide.pdb")
+    data = server.pose_contacts(receptor, pose)
+
+    assert data["cutoff"] == server.CONTACT_CUTOFF
+    named = {f"{r['resn']}{r['res']}" for r in data["residues"]}
+    assert {"LEU54", "GLY58", "ILE61", "MET62", "GLN72", "HIS73", "VAL93", "HIS96", "TYR100"} <= named, sorted(named)
+    assert all(r["min_dist"] <= server.CONTACT_CUTOFF for r in data["residues"])
+    assert data["residues"] == sorted(data["residues"], key=lambda r: r["min_dist"])  # nearest first: the viewer labels the first few
+    assert all(len(r["label_at"]) == 3 for r in data["residues"])
+    assert all(r["class"] in {"chg", "pol", "aro", "hyd"} for r in data["residues"])  # interaction_map's own typing
+
+    assert data["bonds"], "a crystal complex with no H-bond or salt bridge means the typing broke"
+    for bond in data["bonds"]:
+        assert bond["kind"] in {"hbond", "saltbridge"}
+        assert bond["dist"] <= 4.5
+        assert {"x", "y", "z"} <= set(bond["rec"]) and {"x", "y", "z"} <= set(bond["pep"])
+
+
+def test_pose_contacts_survives_a_file_with_no_usable_atoms(tmp_path: Path) -> None:
+    empty = tmp_path / "empty.pdb"
+    empty.write_text("REMARK nothing here\n", encoding="utf-8")
+    data = server.pose_contacts(server._example_receptor("pdbs/1YCR_mdm2.pdb"), empty)
+    assert data == {"cutoff": server.CONTACT_CUTOFF, "residues": [], "bonds": []}
+
+
+def test_contacts_endpoint_answers_for_a_pose_of_a_run(server_with_jobs, tmp_path: Path) -> None:
+    live_server, manager = server_with_jobs
+    out = tmp_path / "run"
+    (out / "poses").mkdir(parents=True)
+    (out / "poses" / "pose_1.pdb").write_text(
+        server._example_receptor("pdbs/1YCR_peptide.pdb").read_text(encoding="utf-8"), encoding="utf-8")
+    manager.jobs["vw1"] = server.Job("vw1", ["x"], "dock",
+                                     {"receptor": str(server._example_receptor("pdbs/1YCR_mdm2.pdb"))}, out)
+
+    status, body = get(live_server, "/api/jobs/vw1/contacts?name=pose_1.pdb")
+    assert status == 200
+    data = json.loads(body)
+    assert {f"{r['resn']}{r['res']}" for r in data["residues"]} >= {"MET62", "LEU54"}
+    assert data["bonds"]
+
+    assert get(live_server, "/api/jobs/vw1/contacts?name=nope.pdb")[0] == 404
+    assert get(live_server, "/api/jobs/vw1/contacts?name=../../etc/passwd")[0] == 404
+    assert get(live_server, "/api/jobs/nosuchjob/contacts?name=pose_1.pdb")[0] == 404
+
+
+def test_contacts_endpoint_404s_when_the_receptor_is_gone(server_with_jobs, tmp_path: Path) -> None:
+    """A run whose receptor was a temporary upload that has since been deleted: say so, don't crash."""
+    live_server, manager = server_with_jobs
+    out = tmp_path / "run2"
+    (out / "poses").mkdir(parents=True)
+    (out / "poses" / "pose_1.pdb").write_text("ATOM      1  CA  ALA A   1       0.000   0.000   0.000\n")
+    manager.jobs["vw2"] = server.Job("vw2", ["x"], "dock", {"receptor": str(tmp_path / "vanished.pdb")}, out)
+    assert get(live_server, "/api/jobs/vw2/contacts?name=pose_1.pdb")[0] == 404
 
 
 # --- the first-prediction notice ------------------------------------------------------------------------------

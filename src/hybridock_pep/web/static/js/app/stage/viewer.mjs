@@ -36,7 +36,8 @@ export function loadViewerLib() {
 // ---- residue classes -------------------------------------------------------------------------
 // A mirror of _restype() in src/hybridock_pep/scoring/interaction_map.py, so "by residue type" colours
 // residues into the same four classes the scorer itself types them into. Keep the two in step.
-const POS_RES = ['LYS', 'ARG'], NEG_RES = ['ASP', 'GLU'];
+const POS_RES = ['LYS', 'ARG'];
+const NEG_RES = ['ASP', 'GLU'];
 const POL_RES = ['SER', 'THR', 'ASN', 'GLN', 'TYR', 'HIS', 'CYS'];
 const AROM_RES = ['PHE', 'TYR', 'TRP', 'HIS'];
 
