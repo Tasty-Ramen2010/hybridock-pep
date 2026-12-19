@@ -52,9 +52,11 @@ export function resClass(resn) {
 
 export const RES_CLASS_LABEL = { chg: 'Charged', pol: 'Polar', aro: 'Aromatic', hyd: 'Hydrophobic' };
 const RES_CLASS_COLOR = { chg: '#2f6fd0', pol: '#19a08c', aro: '#9a5bc0', hyd: '#c8973f' };
-const CHAIN_COLORS = ['#8593a8', '#6f9bb5', '#8d86b8', '#5f9e86', '#b58a6f', '#9aa06f'];
+// PyMOL's "color by chain, heteroatoms by element": carbon takes the chain colour, N/O/S keep theirs.
+const CHAIN_COLORS = ['#33ff33', '#cc33cc', '#33cccc', '#ffff33', '#ff9933', '#9999ff'];
+const HETERO_COLOR = { N: '#3333ff', O: '#e8503c', S: '#e6c640', H: '#f0f0f0', P: '#ff8000' };
 const SS_COLOR = { h: '#d9534f', s: '#3f7fc1', c: '#9aa0aa' };
-const PEPTIDE_COLOR = '#ff9500';
+const PEPTIDE_COLOR = '#e8a090'; // PyMOL salmon
 const CONTACT_COLOR = '#ff6a00'; //      a receptor residue the peptide touches
 const QUIET_COLOR = '#b9bfc8'; //        everything it does not
 const COMPARE_COLOR = '#19a08c'; //      the second pose in "compare two poses"
@@ -205,9 +207,10 @@ class MolViewer {
     if (mode === 'restype') return (atom) => RES_CLASS_COLOR[resClass(atom.resn)];
     if (mode === 'ss') return (atom) => SS_COLOR[atom.ss] || SS_COLOR.c;
     if (mode === 'chain') {
-      if (role === 'peptide') return () => PEPTIDE_COLOR;
       const order = this._chainOrder;
       return (atom) => {
+        if (HETERO_COLOR[atom.elem]) return HETERO_COLOR[atom.elem];
+        if (role === 'peptide') return PEPTIDE_COLOR;
         const c = atom.chain || '';
         if (!order.has(c)) order.set(c, order.size);
         return CHAIN_COLORS[order.get(c) % CHAIN_COLORS.length];
@@ -261,7 +264,7 @@ class MolViewer {
       if (this.style.receptor === 'surface') this._addSurface(sel, gen);
     }
     if (this.peptide) v.setStyle({ model: this.peptide }, this._spec(this.style.peptide, 'peptide'));
-    if (this.peptide && this.style.peptide === 'surface') this._addSurface({ model: this.peptide }, gen);
+    if (this.peptide && this.style.peptide === 'surface') this._addSurface({ model: this.peptide }, gen, 'peptide');
     if (this.ghost) v.setStyle({ model: this.ghost }, this._spec('sticks', 'ghost'));
 
     if (this.showInteractions) this._drawInteractions();
@@ -300,9 +303,12 @@ class MolViewer {
     return this._shell;
   }
 
-  _addSurface(sel, token) {
+  _addSurface(sel, token, role = 'receptor') {
     try {
-      const handle = this.v.addSurface(this.lib.SurfaceType.VDW, SURFACE_STYLE, sel, sel);
+      // chain mode = PyMOL's opaque coloured surface; other modes keep the translucent white one
+      const fn = this.colorMode === 'chain' ? this._colorFunc(role) : null;
+      const style = fn ? { opacity: 1, colorfunc: fn } : SURFACE_STYLE;
+      const handle = this.v.addSurface(this.lib.SurfaceType.VDW, style, sel, sel);
       const keep = (h) => {
         if (token !== this._surfToken) { try { this.v.removeSurface(h); } catch { /* gone already */ } return; }
         this.surfaces.push(h);

@@ -333,7 +333,7 @@
    stage/viewer.js draws into .viewer-canvas with 3Dmol.js. The canvas is transparent, so the page
    background shows through and both appearances work without a second palette. */
 .viewer { display: flex; flex-direction: column; gap: 10px; height: 100%; pointer-events: auto; }
-.viewer-canvas { position: relative; flex: 1 1 auto; min-height: 320px; border-radius: var(--r-lg); background: var(--group); overflow: hidden; touch-action: none; }
+.viewer-canvas { position: relative; flex: 1 1 auto; min-height: 320px; border-radius: var(--r-lg); background: #000; overflow: hidden; touch-action: none; } /* PyMOL black */
 .viewer-canvas canvas { display: block; border-radius: inherit; }
 .viewer:fullscreen { background: var(--bg); padding: 16px; gap: 14px; }
 .viewer:fullscreen .viewer-canvas { min-height: 0; }
