@@ -84,6 +84,20 @@ export const STYLES = [
 const resKey = (atom) => `${atom.chain || ''}:${atom.resi}`;
 
 /**
+ * A pose kept only as its C-alphas (the demo adapter, or History after the server forgot the run) has
+ * no bonds, so sticks and lines would draw nothing. Join consecutive C-alphas with CONECT records so
+ * every style has something to draw. A file with real atoms is returned untouched.
+ */
+export function caBonded(pdbText) {
+  const atoms = pdbText.split('\n').filter((l) => l.startsWith('ATOM') || l.startsWith('HETATM'));
+  if (atoms.length < 2 || !atoms.every((l) => l.slice(12, 16).trim() === 'CA')) return pdbText;
+  const serial = (l) => String(parseInt(l.slice(6, 11), 10)).padStart(5);
+  const conect = [];
+  for (let i = 0; i + 1 < atoms.length; i++) conect.push(`CONECT${serial(atoms[i])}${serial(atoms[i + 1])}`);
+  return pdbText.replace(/\nEND\s*$/, '') + '\n' + conect.join('\n') + '\nEND\n';
+}
+
+/**
  * Make the viewer. Resolves to null when 3Dmol or WebGL is unavailable, so the caller can fall back
  * to the canvas stage instead of showing an empty box.
  */
@@ -142,7 +156,8 @@ class MolViewer {
    */
   setPeptide(pdbText, { focus = false } = {}) {
     if (this.peptide) this.v.removeModel(this.peptide);
-    this.peptide = pdbText ? this.v.addModel(pdbText, 'pdb') : null;
+    this.peptide = pdbText ? this.v.addModel(caBonded(pdbText), 'pdb') : null;
+    this.peptideTrace = !!this.peptide && this.peptide.selectedAtoms({}).every((a) => a.atom === 'CA');
     this.contacts = null; //   the lines belong to the pose that has just left
     this._restyle();
     if (focus) this.v.zoomTo({}, 450);
@@ -152,7 +167,10 @@ class MolViewer {
   /** The second pose of a comparison, drawn in its own colour (null clears it). */
   setComparePose(pdbText) {
     if (this.ghost) { this.v.removeModel(this.ghost); this.ghost = null; }
-    if (pdbText) this.ghost = this.v.addModel(pdbText, 'pdb');
+    if (pdbText) {
+      this.ghost = this.v.addModel(caBonded(pdbText), 'pdb');
+      this.ghostTrace = this.ghost.selectedAtoms({}).every((a) => a.atom === 'CA');
+    }
     this._restyle();
     this.v.render();
   }
@@ -203,6 +221,7 @@ class MolViewer {
 
   /** One style spec for 3Dmol, with the colour mode folded in. */
   _spec(style, role) {
+    const trace = role !== 'receptor' && (role === 'ghost' ? this.ghostTrace : this.peptideTrace);
     const fn = this._colorFunc(role);
     const c = fn ? { colorfunc: fn } : { colorscheme: 'Jmol' };
     switch (style) {
@@ -210,8 +229,8 @@ class MolViewer {
       case 'ballstick': return { stick: { radius: 0.11, ...c }, sphere: { scale: 0.24, ...c } };
       case 'spheres': return { sphere: { scale: 0.9, ...c } };
       case 'lines': return { line: { linewidth: 2, ...c } };
-      case 'surface': return { cartoon: { ...c, opacity: 0.9, thickness: 0.3 } }; // the surface itself is added separately
-      default: return { cartoon: { ...c, thickness: 0.4, arrows: true } };
+      case 'surface': return { cartoon: { ...c, opacity: 0.9, thickness: 0.3, ...(trace ? { style: 'trace' } : {}) } }; // the surface itself is added separately
+      default: return { cartoon: { ...c, thickness: 0.4, arrows: true, ...(trace ? { style: 'trace', thickness: 0.3 } : {}) } };
     }
   }
 

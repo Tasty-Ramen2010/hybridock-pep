@@ -321,3 +321,22 @@ test('memory meter: levels and colours follow how full memory is', async () => {
   for (let i = 1; i < hues.length; i++) assert.ok(hues[i] < hues[i - 1], `the colour keeps moving from green to red: ${hues}`);
   assert.ok(memoryLevel(10).hue > 120 && memoryLevel(100).hue < 10, 'green when empty, red when full');
 });
+
+// ---- the 3D viewer ----------------------------------------------------------------------------------------
+import { caBonded } from '../../src/hybridock_pep/web/static/js/app/stage/viewer.mjs';
+
+const caLine = (i, x) => `ATOM  ${String(90000 + i).padStart(5)}  CA  ALA Z${String(i + 1).padStart(4)}    ${x.toFixed(3).padStart(8)}   0.000   0.000  1.00  0.00           C`;
+
+test('a C-alpha-only pose gets bonds between consecutive residues, so sticks and lines have something to draw', () => {
+  const text = [caLine(0, 0), caLine(1, 3.8), caLine(2, 7.6), 'TER', 'END'].join('\n') + '\n';
+  const out = caBonded(text);
+  const pairs = out.split('\n').filter((l) => l.startsWith('CONECT')).map((l) => [Number(l.slice(6, 11)), Number(l.slice(11, 16))]);
+  assert.deepEqual(pairs, [[90000, 90001], [90001, 90002]]);
+  assert.ok(out.trim().endsWith('END'), 'the record still ends with END');
+});
+
+test('a pose with real backbone atoms is passed through untouched', () => {
+  const full = 'ATOM      1  N   GLU A   1      34.452 -34.502 -13.949  1.00  0.00           N\n'
+    + 'ATOM      2  CA  GLU A   1      35.000 -34.000 -13.000  1.00  0.00           C\nEND\n';
+  assert.equal(caBonded(full), full);
+});
