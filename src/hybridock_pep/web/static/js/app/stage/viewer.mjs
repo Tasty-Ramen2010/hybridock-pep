@@ -378,6 +378,9 @@ class MolViewer {
     this.v.render();
   }
 
+  /** Slow turntable for the home page; the caller pauses it while a hand is on the model. */
+  spin(on) { this.v.spin(on ? 'y' : false, 0.6); }
+
   resize() { this.v.resize(); this.v.render(); }
 
   pngURI() { this.v.render(); return this.v.pngURI(); }

@@ -4,7 +4,7 @@ import { h } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { loadProtein } from '../structures.mjs';
 import { fmt, fmtSigned } from '../interpret.mjs';
-import { EXAMPLE, EXPERT_DEFAULTS, TYPICAL_ERROR, backend } from '../config.mjs';
+import { EXAMPLE, EXPERT_DEFAULTS, TYPICAL_ERROR, assetUrl, backend } from '../config.mjs';
 import { dockJob, findProtein } from '../jobs.mjs';
 import { namedPeptide } from '../peptides.mjs';
 import { freshCompare, freshScore, freshSetup } from '../state.mjs';
@@ -12,16 +12,17 @@ import { adapter, adapterFor, demoAdapter, estimateTrusted, firstRunPending, noG
 import { fmtDate, fmtDuration, saveBlob } from './dom.mjs';
 import { openHistory } from './history.mjs';
 import { toast } from './toast.mjs';
+import { createMolViewer } from '../stage/viewer.mjs';
 
 export function mountHome(ctx) {
   const { store, stage, go, runner } = ctx;
   let alive = true;
 
   const stats = [
-    { label: 'Predictions run', tech: null, ref: h('span') },
-    { label: 'Proteins targeted', tech: null, ref: h('span') },
-    { label: 'Best binding strength', tech: 'ΔG, kcal/mol', ref: h('span') },
-    { label: 'Typical error', tech: 'of a single ΔG', ref: h('span') },
+    { label: 'Mean absolute error', tech: 'kcal/mol, leakage-free CV', ref: h('span') },
+    { label: 'PDBbind peptide complexes', tech: 'n = 865, 60% identity clusters', ref: h('span') },
+    { label: 'Typical error of one ΔG', tech: 'kcal/mol', ref: h('span') },
+    { label: 'Your predictions', tech: 'saved in this browser', ref: h('span') },
   ];
   const statsNote = h('p', { class: 'stats-note' });
 
@@ -119,11 +120,22 @@ export function mountHome(ctx) {
       h('a', { class: 'tap', href: 'https://colab.research.google.com/github/Tasty-Ramen2010/hybridock-pep/blob/master/notebooks/HybriDock_Pep_Colab.ipynb', target: '_blank', rel: 'noopener noreferrer' }, 'Open it in Google Colab'),
       ', or see ', h('a', { class: 'tap', href: '#/guide/get-started' }, 'every way to run it'), '.'));
 
+  const heroCanvas = h('div', { class: 'hero-canvas', 'aria-hidden': 'true' });
+  const heroLabel = h('p', { class: 'hero-caption mono' }, 'MDM2 · p53 peptide · PDB 1YCR');
+  const method = [
+    ['01', 'Sample', 'A diffusion model proposes peptide poses inside the binding site you define.'],
+    ['02', 'Clean up', 'Clashes are filtered and poses clustered into distinct binding modes.'],
+    ['03', 'Score', 'Geometry features and a learned affinity model give ΔG with a 95% interval.'],
+    ['04', 'Interpret', 'Contacts, hydrogen bonds and salt bridges, plus ΔΔG between two proteins.'],
+  ];
+
   const el = h('section', { class: 'screen home', 'aria-labelledby': 'home-title' },
     h('article', { class: 'hero-card' },
+      heroCanvas,
       h('div', { class: 'hero-copy' },
-        h('h1', { class: 'display home-title', id: 'home-title' }, 'Predict how a peptide binds a protein.'),
-        h('p', { class: 'lede' }, 'A peptide is a short chain of amino acids, written as letters. Choose a protein, type a peptide, and see how strongly they stick.'),
+        h('p', { class: 'eyebrow' }, 'Protein–peptide docking and affinity'),
+        h('h1', { class: 'display home-title', id: 'home-title' }, 'Dock a peptide. Get a calibrated ΔG.'),
+        h('p', { class: 'lede' }, 'Diffusion-based pose sampling with a peptide-specific affinity model: MAE 1.35 kcal/mol on a leakage-free split of 865 PDBbind complexes.'),
         h('div', { class: 'row' },
           h('button', { class: 'btn primary lg', type: 'button', onClick: startNew(() => ({ setup: freshSetup() }), '/predict') }, 'New prediction'),
           h('button', { class: 'btn ghost lg', type: 'button', onClick: runExample }, 'Run example', icon('chevron', 16))),
@@ -133,22 +145,32 @@ export function mountHome(ctx) {
         offlineNotice,
         setupNotice,
         demoNotice),
+      heroLabel,
       h('div', { class: 'hero-slot stage-slot', 'data-stage-slot': '' })),
 
-    h('div', { class: 'stats', role: 'list' },
+    h('div', { class: 'stats reveal', role: 'list' },
       stats.map((s) => h('div', { class: 'stat', role: 'listitem' },
-        h('div', { class: 'label' }, s.label, s.tech && h('span', { class: 'tech' }, s.tech)),
-        h('div', { class: 'value nums' }, s.ref))),
+        h('div', { class: 'value nums' }, s.ref),
+        h('div', { class: 'label' }, s.label, s.tech && h('span', { class: 'tech' }, s.tech)))),
       statsNote),
+
+    h('section', { class: 'method reveal', 'aria-labelledby': 'method-title' },
+      h('h2', { id: 'method-title' }, 'From sequence to binding mode'),
+      h('ol', { class: 'method-steps' }, method.map(([n, t, d]) => h('li', {}, h('span', { class: 'n mono' }, n), h('h3', {}, t), h('p', {}, d))))),
 
     recentSection,
 
-    h('div', { class: 'section-head' }, h('h2', {}, 'Start something new')),
-    h('div', { class: 'start-row' },
+    h('div', { class: 'section-head reveal' }, h('h2', {}, 'Start something new')),
+    h('div', { class: 'start-row reveal' },
       startCard('Predict binding', 'Dock a peptide to a protein and get a binding strength.', 'Docking + ΔG', 'Start predicting', startNew(() => ({ setup: freshSetup() }), '/predict'), true),
       startCard('Compare two proteins', 'See which of two proteins a peptide prefers.', 'Selectivity, ΔΔG', 'Compare proteins', startNew(() => ({ compare: freshCompare() }), '/compare')),
       startCard('Score a structure', 'Already have a bound pose? Score it directly.', 'Score an existing pose', 'Score a structure', startNew(() => ({ score: freshScore() }), '/score'))),
   );
+
+  // Sections fade up as they scroll into view (skipped for reduced motion, and without IntersectionObserver).
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window);
+  const io = still ? null : new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: 0.12 });
+  el.querySelectorAll('.reveal').forEach((n) => (io ? io.observe(n) : n.classList.add('in')));
 
   // Each card carries a real button (that is what people look for); a click anywhere else on the card presses it too.
   function startCard(title, text, tech, buttonLabel, onClick, primary = false) {
@@ -159,22 +181,46 @@ export function mountHome(ctx) {
 
   function update() {
     const s = store.get(), hist = s.history || [];
-    const dgs = hist.filter((e) => e.kind !== 'compare').map((e) => e.headline.value);
-    stats[0].ref.textContent = String(Math.max(s.runsTotal || 0, hist.length));
-    stats[1].ref.textContent = String(new Set(hist.flatMap((e) => e.proteinNames)).size);
-    stats[2].ref.textContent = dgs.length ? fmt(Math.min(...dgs)) : '—';
-    stats[3].ref.replaceChildren(`±${TYPICAL_ERROR}`, h('small', {}, 'kcal/mol'));
+    stats[0].ref.textContent = '1.35';
+    stats[1].ref.textContent = '865';
+    stats[2].ref.textContent = `±${TYPICAL_ERROR}`;
+    stats[3].ref.textContent = String(Math.max(s.runsTotal || 0, hist.length));
     statsNote.textContent = hist.some((e) => e.demo) ? 'These numbers include simulated Demo runs.' : '';
     renderRecent(hist);
   }
   const unsub = store.subscribe(update);
   update();
 
-  // the floating model: the example protein with its peptide drifting beside it
-  stage.setPeptide(exPeptide.length);
-  stage.setDockPose(null);
-  stage.setPeptideMode('float');
-  if (exProtein) loadProtein(exProtein).then(({ structure }) => { if (alive) stage.setProtein(structure); }).catch(() => {});
+  // The hero model: MDM2 with its p53 peptide, drawn like PyMOL and slowly turning. If the 3D viewer can't start
+  // (no WebGL), the old floating canvas stays as it was.
+  let mol = null;
+  const getText = (f) => fetch(assetUrl(`data/pdb/${f}`)).then((r) => { if (!r.ok) throw new Error(f); return r.text(); });
+  (async () => {
+    mol = await createMolViewer(heroCanvas);
+    if (!mol || !alive) { mol?.destroy(); mol = null; if (alive) startCanvasStage(); return; }
+    stage.setVisible(false);
+    el.classList.add('has-viewer');
+    const [rec, pep] = await Promise.all([getText('1YCR.pdb'), getText('1YCR_peptide.pdb')]);
+    if (!alive) return;
+    mol.setReceptor(rec);
+    mol.setPeptide(pep, { focus: true });
+    mol.setStyle('peptide', 'ballstick');
+    mol.v.zoom(0.78, 0); // a little air around the model, so it clears the copy
+    mol.v.render();
+    requestAnimationFrame(() => el.classList.add('ready'));
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      mol.spin(true);
+      heroCanvas.addEventListener('pointerenter', () => mol.spin(false));
+      heroCanvas.addEventListener('pointerleave', () => mol.spin(true));
+    }
+  })().catch(() => { if (alive && !mol) startCanvasStage(); });
 
-  return { el, destroy() { alive = false; unsub(); } };
+  function startCanvasStage() {
+    stage.setPeptide(exPeptide.length);
+    stage.setDockPose(null);
+    stage.setPeptideMode('float');
+    if (exProtein) loadProtein(exProtein).then(({ structure }) => { if (alive) stage.setProtein(structure); }).catch(() => {});
+  }
+
+  return { el, destroy() { alive = false; unsub(); io?.disconnect(); mol?.spin(false); mol?.destroy(); } };
 }
