@@ -99,6 +99,8 @@ hybridock_pep = ["py.typed", "data/*.joblib", "data/*.json", "data/*.csv",
                  "web/static/css/app/*.css", "web/static/js/app/*.mjs", "web/static/js/app/stage/*.mjs",
                  "web/static/js/app/ui/*.mjs", "web/static/dist/*", "web/static/fonts/*.woff2",
                  "web/static/data/*.json", "web/static/data/pdb/*.pdb",
+                 # 3Dmol.js, vendored so the results viewer works with no network (NOTICE.md)
+                 "web/static/vendor/*.js", "web/static/vendor/*.txt",
                  "web/static/guide/guide-img/*.png"]
 
 [tool.ruff]
