@@ -141,7 +141,9 @@ export function mountResults(ctx) {
         viewer = panel;
         stage.setVisible(false); // park the ambient canvas: this screen has a real viewer now
         slot.replaceChildren(panel.el);
-        panel.selectPose(isScore ? null : (result.poses[0]?.rank ?? 1));
+        // A run whose pose files are gone has nothing to put in the viewer: don't ask for one and
+        // don't scold the user with a toast about it. The panel still shows the receptor.
+        if (isScore ? result.ca : result.poses.length) panel.selectPose(isScore ? null : result.poses[0].rank);
       })
       .catch(() => { /* keep the canvas stage */ });
   }
