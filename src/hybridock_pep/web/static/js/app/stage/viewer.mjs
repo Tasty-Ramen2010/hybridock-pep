@@ -59,6 +59,8 @@ const CONTACT_COLOR = '#ff6a00'; //      a receptor residue the peptide touches
 const QUIET_COLOR = '#b9bfc8'; //        everything it does not
 const COMPARE_COLOR = '#19a08c'; //      the second pose in "compare two poses"
 const SURFACE_STYLE = { opacity: 0.75, colorscheme: 'whiteCarbon' };
+const ATOM_STYLES = ['sticks', 'ballstick', 'spheres', 'lines']; // receptor styles drawn only around the pose
+export const POCKET_SHELL = 10; //                                  Å around the peptide that get the atom style
 
 export const COLOR_MODES = [
   { id: 'chain', label: 'Chain' },
@@ -247,7 +249,15 @@ class MolViewer {
 
     if (this.receptor) {
       const sel = { model: this.receptor };
-      v.setStyle(sel, this._spec(this.style.receptor, 'receptor'));
+      if (ATOM_STYLES.includes(this.style.receptor) && this.peptide) {
+        // Every atom of a 4-chain protein is a hairball that hides the pose it is there to show. Draw the
+        // protein as a quiet cartoon, and the chosen atom style only for the residues around the peptide.
+        v.setStyle(sel, { cartoon: { colorfunc: () => QUIET_COLOR, opacity: 0.45, thickness: 0.25 } });
+        const spec = this._spec(this.style.receptor, 'receptor');
+        for (const [chain, resi] of this._pocketShell()) v.addStyle({ ...sel, chain: chain || undefined, resi }, spec);
+      } else {
+        v.setStyle(sel, this._spec(this.style.receptor, 'receptor'));
+      }
       if (this.style.receptor === 'surface') this._addSurface(sel, gen);
     }
     if (this.peptide) v.setStyle({ model: this.peptide }, this._spec(this.style.peptide, 'peptide'));
@@ -264,6 +274,32 @@ class MolViewer {
    * surface tinted per residue turns to mud at this opacity, and the cartoon under it carries the
    * colour mode anyway.
    */
+  /**
+   * Residues (by chain) with any atom within POCKET_SHELL Å of the peptide: only what to *draw* in the
+   * atom styles, not a contact analysis (the real contacts come from the server). 3Dmol's own `within`
+   * selector matched no receptor atoms in this build, so the shell is measured here. Cached per pose.
+   */
+  _pocketShell() {
+    if (this._shellFor === this.peptide && this._shell) return this._shell;
+    const pep = this.peptide.selectedAtoms({});
+    const cut2 = POCKET_SHELL * POCKET_SHELL;
+    const byChain = new Map();
+    for (const a of this.receptor.selectedAtoms({})) {
+      for (const b of pep) {
+        const dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+        if (dx * dx + dy * dy + dz * dz <= cut2) {
+          const c = a.chain || '';
+          if (!byChain.has(c)) byChain.set(c, new Set());
+          byChain.get(c).add(a.resi);
+          break;
+        }
+      }
+    }
+    this._shell = new Map([...byChain].map(([c, set]) => [c, [...set]]));
+    this._shellFor = this.peptide;
+    return this._shell;
+  }
+
   _addSurface(sel, token) {
     try {
       const handle = this.v.addSurface(this.lib.SurfaceType.VDW, SURFACE_STYLE, sel, sel);

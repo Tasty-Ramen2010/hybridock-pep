@@ -10,7 +10,7 @@
 
 import { h, fill, saveBlob } from './dom.mjs';
 import { icon } from './icons.mjs';
-import { createMolViewer, COLOR_MODES, STYLES, RES_CLASS_LABEL, DEFAULT_STYLE, DEFAULT_COLOR_MODE } from '../stage/viewer.mjs';
+import { createMolViewer, COLOR_MODES, STYLES, RES_CLASS_LABEL, DEFAULT_STYLE, DEFAULT_COLOR_MODE, POCKET_SHELL } from '../stage/viewer.mjs';
 import { loadProtein } from '../structures.mjs';
 
 const SWATCHES = {
@@ -25,8 +25,8 @@ const dot = (color, label) => h('span', {}, h('i', { class: 'dot', style: { back
 const dash = (color, label) => h('span', {}, h('i', { class: 'dot dash', style: { borderTopColor: color } }), label);
 
 /** A labelled <select>: native, so it is keyboard and screen-reader accessible without any extra work. */
-function picker(label, options, value, onChange) {
-  const sel = h('select', { class: 'vsel', onChange: (e) => onChange(e.target.value) },
+function picker(label, options, value, onChange, hint) {
+  const sel = h('select', { class: 'vsel', title: hint, onChange: (e) => onChange(e.target.value) },
     ...options.map((o) => h('option', { value: o.id, selected: o.id === value }, o.label)));
   return h('label', { class: 'vfield' }, h('span', {}, label), sel);
 }
@@ -74,7 +74,7 @@ export async function mountViewer({ result, adapter, toast, onPoseChange }) {
     ...poses.map((p) => ({ id: String(p.rank), label: `Compare with pose ${p.rank}` }))];
 
   const bar = h('div', { class: 'viewer-bar', role: 'group', 'aria-label': '3D view controls' },
-    picker('Receptor', STYLES, DEFAULT_STYLE.receptor, (v) => { viewer.setStyle('receptor', v); }),
+    picker('Receptor', STYLES, DEFAULT_STYLE.receptor, (v) => { viewer.setStyle('receptor', v); }, `Sticks, ball & stick, spheres and lines are drawn for the residues within ${POCKET_SHELL} Å of the pose; the rest of the protein stays a faint cartoon so the pose can be seen.`),
     picker('Peptide', STYLES, DEFAULT_STYLE.peptide, (v) => { viewer.setStyle('peptide', v); }),
     picker('Colour', COLOR_MODES, DEFAULT_COLOR_MODE, (v) => { viewer.setColorMode(v); paintLegend(); }),
     poses.length > 1 && picker('Compare', compareOptions, '', (v) => compareWith(v ? Number(v) : null)),
