@@ -57,6 +57,7 @@ const PEPTIDE_COLOR = '#ff9500';
 const CONTACT_COLOR = '#ff6a00'; //      a receptor residue the peptide touches
 const QUIET_COLOR = '#b9bfc8'; //        everything it does not
 const COMPARE_COLOR = '#19a08c'; //      the second pose in "compare two poses"
+const SURFACE_STYLE = { opacity: 0.75, colorscheme: 'whiteCarbon' };
 
 export const COLOR_MODES = [
   { id: 'chain', label: 'Chain' },
@@ -65,6 +66,10 @@ export const COLOR_MODES = [
   { id: 'ss', label: 'Structure' },
   { id: 'contact', label: 'Contacts' },
 ];
+
+/** What the viewer opens with. The toolbar reads the same constant, so the controls cannot drift from it. */
+export const DEFAULT_STYLE = { receptor: 'surface', peptide: 'ballstick' };
+export const DEFAULT_COLOR_MODE = 'chain';
 
 export const STYLES = [
   { id: 'cartoon', label: 'Cartoon' },
@@ -105,11 +110,12 @@ class MolViewer {
     this.labels = [];
     this.hoverLabel = null;
     this.contacts = null; //    the server's answer for the pose on screen
-    this.style = { receptor: 'cartoon', peptide: 'ballstick' };
-    this.colorMode = 'chain';
+    this.style = { ...DEFAULT_STYLE };
+    this.colorMode = DEFAULT_COLOR_MODE;
     this.showInteractions = true;
     this.box = null;
     this.showBox = false;
+    this._surfToken = 0; // a surface arrives after its restyle; this drops the ones that are out of date
     this.onPick = null;
 
     this.el.addEventListener('dblclick', () => this.resetView());
@@ -221,14 +227,24 @@ class MolViewer {
     if (this.showBox && this.box) this._drawBox();
   }
 
+  /**
+   * One translucent skin over the model. It is always the same white-carbon scheme (the look of a
+   * published figure: white with red oxygens and blue nitrogens), not the active colour mode — a
+   * surface tinted per residue turns to mud at this opacity, and the cartoon under it carries the
+   * colour mode anyway.
+   */
   _addSurface(sel) {
-    const fn = this._colorFunc(sel.model === this.receptor ? 'receptor' : 'peptide');
-    const style = { opacity: 0.55, ...(fn ? { colorfunc: fn } : { colorscheme: 'Jmol' }) };
+    const token = ++this._surfToken;
     try {
-      const handle = this.v.addSurface(this.lib.SurfaceType.VDW, style, sel, sel);
-      // 3Dmol returns either a handle or a promise of one, depending on the build.
-      if (handle && typeof handle.then === 'function') handle.then((h) => { this.surfaces.push(h?.surfid ?? h); this.v.render(); });
-      else this.surfaces.push(handle?.surfid ?? handle);
+      const handle = this.v.addSurface(this.lib.SurfaceType.VDW, SURFACE_STYLE, sel, sel);
+      const keep = (h) => {
+        if (token !== this._surfToken) { try { this.v.removeSurface(h); } catch { /* gone already */ } return; }
+        this.surfaces.push(h);
+        this.v.render();
+      };
+      // 3Dmol returns a handle that is also a promise; wait for it, or a later restyle can't remove it.
+      if (handle && typeof handle.then === 'function') handle.then((h) => keep(h?.surfid ?? handle.surfid ?? h));
+      else keep(handle?.surfid ?? handle);
     } catch { /* a surface is a nicety: a failure must not blank the viewer */ }
   }
 
@@ -252,11 +268,13 @@ class MolViewer {
         color: b.kind === 'saltbridge' ? '#2f6fd0' : '#19a08c',
       }));
     }
-    for (const r of (data.residues || []).slice(0, 14)) {
+    // The server sorts residues by how close they are, so the nearest few get the labels. More than
+    // this and they overlap into an unreadable pile; the rest are still there on hover.
+    for (const r of (data.residues || []).slice(0, 8)) {
       if (!r.label_at) continue;
       this.labels.push(v.addLabel(`${r.resn}${r.res}`, {
         position: { x: r.label_at[0], y: r.label_at[1], z: r.label_at[2] },
-        fontSize: 11, fontColor: '#ffffff', backgroundColor: '#1d1d1f', backgroundOpacity: 0.62,
+        fontSize: 10, fontColor: '#ffffff', backgroundColor: '#1d1d1f', backgroundOpacity: 0.55,
         borderThickness: 0, inFront: true, alignment: 'center',
       }));
     }
@@ -274,11 +292,11 @@ class MolViewer {
   // ---- camera ------------------------------------------------------------------------------
   resetView() { this.v.zoomTo({}, 400); this.v.render(); }
 
-  /** Glide to the peptide and the pocket around it. */
+  /** Glide to the peptide and the piece of receptor around it, so the pocket fills the frame. */
   focusPocket() {
     if (!this.peptide) { this.resetView(); return; }
-    this.v.zoomTo({ model: this.peptide }, 500);
-    this.v.zoom(0.42, 500); // back off so the pocket, not just the peptide, is in frame
+    const pocket = { or: [{ model: this.peptide }, { model: this.receptor, within: { distance: 16, sel: { model: this.peptide } } }] };
+    try { this.v.zoomTo(pocket, 500); } catch { this.v.zoomTo({ model: this.peptide }, 500); }
     this.v.render();
   }
 

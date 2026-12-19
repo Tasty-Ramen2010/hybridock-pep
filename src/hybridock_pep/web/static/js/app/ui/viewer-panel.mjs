@@ -10,7 +10,7 @@
 
 import { h, fill, saveBlob } from './dom.mjs';
 import { icon } from './icons.mjs';
-import { createMolViewer, COLOR_MODES, STYLES, RES_CLASS_LABEL } from '../stage/viewer.mjs';
+import { createMolViewer, COLOR_MODES, STYLES, RES_CLASS_LABEL, DEFAULT_STYLE, DEFAULT_COLOR_MODE } from '../stage/viewer.mjs';
 import { loadProtein } from '../structures.mjs';
 
 const SWATCHES = {
@@ -31,9 +31,15 @@ function picker(label, options, value, onChange) {
   return h('label', { class: 'vfield' }, h('span', {}, label), sel);
 }
 
-function toggle(label, checked, onChange) {
-  const input = h('input', { type: 'checkbox', checked, onChange: (e) => onChange(e.target.checked) });
-  return h('label', { class: 'vtoggle' }, input, h('span', {}, label));
+/** An on/off chip. aria-pressed carries the state, so it reads correctly and works from the keyboard. */
+function toggle(label, on, onChange) {
+  const btn = h('button', { class: 'chip', type: 'button', 'aria-pressed': String(on) }, label);
+  btn.addEventListener('click', () => {
+    const next = btn.getAttribute('aria-pressed') !== 'true';
+    btn.setAttribute('aria-pressed', String(next));
+    onChange(next);
+  });
+  return btn;
 }
 
 /**
@@ -62,16 +68,18 @@ export async function mountViewer({ result, adapter, toast, onPoseChange }) {
   };
 
   // ---- toolbar ----
+  const interactionsChip = toggle('Interactions', true, (on) => { viewer.setInteractions(on); paintLegend(); });
+
   const compareOptions = [{ id: '', label: 'Compare: off' },
     ...poses.map((p) => ({ id: String(p.rank), label: `Compare with pose ${p.rank}` }))];
 
   const bar = h('div', { class: 'viewer-bar', role: 'group', 'aria-label': '3D view controls' },
-    picker('Receptor', STYLES, 'surface', (v) => { viewer.setStyle('receptor', v); }),
-    picker('Peptide', STYLES, 'ballstick', (v) => { viewer.setStyle('peptide', v); }),
-    picker('Colour', COLOR_MODES, 'chain', (v) => { viewer.setColorMode(v); paintLegend(); }),
+    picker('Receptor', STYLES, DEFAULT_STYLE.receptor, (v) => { viewer.setStyle('receptor', v); }),
+    picker('Peptide', STYLES, DEFAULT_STYLE.peptide, (v) => { viewer.setStyle('peptide', v); }),
+    picker('Colour', COLOR_MODES, DEFAULT_COLOR_MODE, (v) => { viewer.setColorMode(v); paintLegend(); }),
     poses.length > 1 && picker('Compare', compareOptions, '', (v) => compareWith(v ? Number(v) : null)),
     h('div', { class: 'viewer-bar-tail' },
-      toggle('Interactions', true, (on) => { viewer.setInteractions(on); paintLegend(); }),
+      interactionsChip,
       toggle('30 Å box', false, (on) => { viewer.setBoxVisible(on); paintLegend(); }),
       h('button', { class: 'btn sm', type: 'button', title: 'Reset view', onClick: () => viewer.resetView() }, icon('history', 15), 'Reset view'),
       h('button', { class: 'btn sm', type: 'button', onClick: savePNG }, icon('download', 15), 'Save PNG'),
@@ -107,18 +115,26 @@ export async function mountViewer({ result, adapter, toast, onPoseChange }) {
     paintLegend();
   }
 
-  /** Swap the peptide to this pose, then fetch its contacts and draw them when they arrive. */
-  async function selectPose(rank, { focus = true } = {}) {
+  /**
+   * Swap the peptide to this pose, then fetch its contacts and draw them when they arrive. The first pose
+   * is framed with the whole complex (a product shot); picking another one glides to the pocket.
+   */
+  let framed = false;
+  async function selectPose(rank) {
     activeRank = rank;
     const text = await adapter.loadPoseText(result, rank);
     if (!alive || activeRank !== rank) return false;
     if (!text) { toast('That pose file isn’t available.'); return false; }
-    viewer.setPeptide(text, { focus });
+    viewer.setPeptide(text, { focus: framed });
+    framed = true;
     status.textContent = poses.length ? `Pose ${rank} of ${poses.length}` : 'Your pose, scored';
     onPoseChange?.(rank);
     const contacts = await adapter.loadContacts?.(result, rank);
     if (!alive || activeRank !== rank) return true;
     viewer.setContacts(contacts || null);
+    // Nothing to show is not the same as switched off: say which it is instead of leaving a dead control.
+    interactionsChip.disabled = !contacts;
+    interactionsChip.title = contacts ? '' : 'The pose file this needs is only on the server during a live run.';
     if (!contacts) status.textContent += ' · interactions need a live run';
     paintLegend();
     return true;
