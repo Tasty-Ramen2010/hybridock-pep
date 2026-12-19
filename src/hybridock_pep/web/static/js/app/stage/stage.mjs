@@ -242,6 +242,16 @@ export class Stage {
     this.invalidate();
   }
 
+  /**
+   * Park the ambient canvas while a screen brings its own real viewer (results uses 3Dmol there).
+   * main.js turns it back on at every navigation, so no screen has to remember to.
+   */
+  setVisible(on) {
+    this._hidden = !on;
+    this.canvas.style.display = on ? '' : 'none';
+    if (on) this.invalidate();
+  }
+
   /** A soft expanding ring at a point in the protein's frame (feedback for "you clicked here"). */
   pingAt(local) { this.pulse = { local, t0: this.t }; this.invalidate(); }
 
@@ -296,7 +306,7 @@ export class Stage {
       const r = this.slot.getBoundingClientRect();
       away = r.bottom < -40 || r.top > this.H + 40;
     }
-    this._occluded = sheet || away;
+    this._occluded = sheet || away || !!this._hidden;
   }
 
   /** Step the quality down when frames keep arriving late (a slow phone, a busy machine), so it never stutters. */

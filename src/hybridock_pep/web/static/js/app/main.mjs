@@ -74,6 +74,7 @@ async function render() {
   current?.destroy?.();
   stage.editBox(null);
   stage.setBox(null);
+  stage.setVisible(true); // a screen may have parked it for its own viewer
   current = def.mount({ ...ctx, param, sub });
   main.replaceChildren(current.el);
   document.title = name in SCREENS && name !== '' ? `${def.title} · HybriDock-Pep` : 'HybriDock-Pep: see how a peptide binds a protein';

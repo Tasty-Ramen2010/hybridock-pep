@@ -805,6 +805,107 @@ def _ca_centroid(pdb: Path) -> list[float] | None:
     return [sum(xs) / len(xs), sum(ys) / len(ys), sum(zs) / len(zs)]
 
 
+CONTACT_CUTOFF = 4.0  # Å between heavy atoms: what the result screen calls "touching"
+
+
+def _residue_atoms(pdb: Path) -> tuple[list[tuple[str, int, str, str, str]], list[list[float]]]:
+    """Heavy atoms as ``(chain, resseq, resname, atom, interaction_class)`` and their coordinates.
+
+    The interaction class is :func:`hybridock_pep.scoring.interaction_map._atom_class`, so the viewer's
+    H-bonds and salt bridges are typed by exactly the code the scorer types them with.
+    """
+    from hybridock_pep.scoring.interaction_map import _atom_class
+
+    meta: list[tuple[str, int, str, str, str]] = []
+    coords: list[list[float]] = []
+    for ln in pdb.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if not ln.startswith(("ATOM", "HETATM")) or len(ln) < 54:
+            continue
+        atom, res = ln[12:16].strip(), ln[17:20].strip()
+        if not atom or atom.startswith("H") or ln[76:78].strip() == "H":
+            continue  # hydrogens: the scorer's own contact terms are heavy-atom only
+        try:
+            xyz = [float(ln[30:38]), float(ln[38:46]), float(ln[46:54])]
+            resseq = int(ln[22:26])
+        except ValueError:
+            continue
+        meta.append((ln[21:22].strip(), resseq, res, atom, _atom_class(res, atom) or ""))
+        coords.append(xyz)
+    return meta, coords
+
+
+def pose_contacts(receptor: Path, pose: Path, cutoff: float = CONTACT_CUTOFF) -> dict[str, Any]:
+    """Which receptor residues this pose touches, and its H-bonds and salt bridges.
+
+    Computed from the two real files, with the atom typing and the distance thresholds of
+    ``scoring/interaction_map.py`` (salt bridge: opposite charge < 4.5 Å; H-bond: donor/acceptor pair
+    < 3.6 Å). Nothing here is recomputed in the browser.
+
+    Args:
+        receptor: the receptor PDB the run was given.
+        pose: one pose PDB from the run.
+        cutoff: heavy-atom distance that counts as a contact, in Å.
+
+    Returns:
+        ``{"cutoff", "residues": [...], "bonds": [...]}``; empty lists when either file has no atoms.
+    """
+    import numpy as np
+
+    from hybridock_pep.scoring.interaction_map import _restype
+
+    rec_meta, rec_xyz = _residue_atoms(receptor)
+    pep_meta, pep_xyz = _residue_atoms(pose)
+    if not rec_meta or not pep_meta:
+        return {"cutoff": cutoff, "residues": [], "bonds": []}
+
+    rec = np.asarray(rec_xyz, dtype=float)
+    pep = np.asarray(pep_xyz, dtype=float)
+    dist = np.linalg.norm(rec[:, None, :] - pep[None, :, :], axis=2)
+    near = dist.min(axis=1)
+
+    residues: dict[tuple[str, int], dict[str, Any]] = {}
+    for i in np.flatnonzero(near <= cutoff):
+        chain, resseq, resname, _atom, _cls = rec_meta[i]
+        entry = residues.setdefault((chain, resseq), {
+            "chain": chain, "res": resseq, "resn": resname, "class": _restype(resname),
+            "min_dist": float(near[i]), "label_at": [0.0, 0.0, 0.0], "_n": 0,
+        })
+        entry["min_dist"] = min(entry["min_dist"], float(near[i]))
+        for axis in range(3):  # the label sits on the part of the residue that does the touching
+            entry["label_at"][axis] += float(rec[i][axis])
+        entry["_n"] += 1
+    for entry in residues.values():
+        n = entry.pop("_n") or 1
+        entry["label_at"] = [round(v / n, 2) for v in entry["label_at"]]
+        entry["min_dist"] = round(entry["min_dist"], 2)
+
+    bonds: list[dict[str, Any]] = []
+    charged = {"pos", "neg"}
+    polar = {"don", "acc", "pos", "neg"}
+    for i, j in zip(*np.nonzero(dist <= 4.5), strict=False):
+        d = float(dist[i][j])
+        rc, pc = rec_meta[i][4], pep_meta[j][4]
+        if rc in charged and pc in charged and rc != pc:
+            kind = "saltbridge"
+        elif d <= 3.6 and rc in polar and pc in polar:
+            kind = "hbond"
+        else:
+            continue
+        bonds.append({
+            "kind": kind, "dist": round(d, 2),
+            "rec": {"x": round(float(rec[i][0]), 3), "y": round(float(rec[i][1]), 3), "z": round(float(rec[i][2]), 3),
+                    "chain": rec_meta[i][0], "res": rec_meta[i][1], "resn": rec_meta[i][2], "atom": rec_meta[i][3]},
+            "pep": {"x": round(float(pep[j][0]), 3), "y": round(float(pep[j][1]), 3), "z": round(float(pep[j][2]), 3),
+                    "res": pep_meta[j][1], "resn": pep_meta[j][2], "atom": pep_meta[j][3]},
+        })
+
+    return {
+        "cutoff": cutoff,
+        "residues": sorted(residues.values(), key=lambda r: r["min_dist"]),
+        "bonds": sorted(bonds, key=lambda b: b["dist"])[:60],  # the closest ones; more than that is a thicket
+    }
+
+
 _DDG_RE = re.compile(r"ΔΔG[^-\d]*(-?\d+\.?\d*)")
 _DG_RE = re.compile(r"ΔG[^-\d]*(-?\d+\.?\d*)")
 
@@ -1069,8 +1170,23 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._error("Pose file not found", 404)
                 return
             self._send_file(pose)
+        elif tail == "contacts":
+            self._contacts(job, query.get("name", [""])[0])
         else:
             self._error("Not found", 404)
+
+    def _contacts(self, job: Job, name: str) -> None:
+        """The 3D viewer's interaction overlay for one pose: see :func:`pose_contacts`."""
+        source = job.values.get("input_poses") if isinstance(job.values, dict) else None
+        pose = _find_pose(job.output_dir, name, Path(source).expanduser() if source else None)
+        receptor = Path(job.values.get("receptor", "")).expanduser() if isinstance(job.values, dict) else None
+        if pose is None or receptor is None or not receptor.is_file():
+            self._error("No contacts for that pose", 404)
+            return
+        try:
+            self._send_json(pose_contacts(receptor, pose))
+        except (OSError, ValueError) as exc:  # a half-written pose file must not take the page down
+            self._error(f"Couldn't read that pose: {exc}", 422)
 
     # ---- POST ----
 

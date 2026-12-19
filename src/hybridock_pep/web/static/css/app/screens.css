@@ -328,3 +328,31 @@
 .site-foot a:hover { color: var(--ink); text-decoration: underline; }
 @media (max-width: 900px) { .site-foot { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); } }
 @media (pointer: coarse), (max-width: 900px) { .site-foot a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; } .site-foot { gap: 0 32px; } }
+
+/* ================= The 3D molecule viewer (results) =================
+   stage/viewer.js draws into .viewer-canvas with 3Dmol.js. The canvas is transparent, so the page
+   background shows through and both appearances work without a second palette. */
+.viewer { display: flex; flex-direction: column; gap: 10px; height: 100%; pointer-events: auto; }
+.viewer-canvas { position: relative; flex: 1 1 auto; min-height: 320px; border-radius: var(--r-lg); background: var(--group); overflow: hidden; touch-action: none; }
+.viewer-canvas canvas { display: block; border-radius: inherit; }
+.viewer:fullscreen { background: var(--bg); padding: 16px; gap: 14px; }
+.viewer:fullscreen .viewer-canvas { min-height: 0; }
+
+.viewer-bar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 14px; }
+.viewer-bar-tail { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.vfield { display: flex; flex-direction: column; gap: 4px; font: 500 11px/1 var(--font-sans); letter-spacing: 0.01em; text-transform: uppercase; color: var(--ink-3); }
+.vsel {
+  min-height: 34px; padding: 0 28px 0 10px; font: 400 14px/1 var(--font-sans); color: var(--ink);
+  background: var(--field) no-repeat right 8px center/10px 6px;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 14px center, right 9px center; background-size: 5px 5px, 5px 5px;
+  border: 0; border-radius: var(--r-sm); appearance: none; cursor: pointer;
+}
+.vsel:focus-visible, .vtoggle input:focus-visible { outline: 3px solid var(--accent-line); outline-offset: 2px; }
+.vtoggle { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-2); cursor: pointer; }
+.vtoggle input { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+@media (pointer: coarse) { .vsel, .vtoggle { min-height: 44px; } }
+
+.viewer-status { font-size: 14px; color: var(--ink-3); }
+.viewer-legend { position: static; }
+.dot.dash { width: 14px; height: 0; border-top: 2px dashed currentColor; border-radius: 0; background: none; }

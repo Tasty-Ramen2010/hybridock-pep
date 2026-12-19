@@ -1,0 +1,320 @@
+// viewer.mjs — the real molecular viewer used on the results page (3Dmol.js, vendored in static/vendor/).
+//
+// This is NOT the ambient canvas in stage.mjs. That one stays: it is the floating protein behind every
+// screen and the binding-site box editor. This one is a WebGL viewer that mounts into an element, loads
+// the receptor once, and swaps only the peptide model when another pose is picked.
+//
+//   const v = await createMolViewer(el);
+//   v.setReceptor(pdbText);           // parsed once per result
+//   v.setPeptide(pdbText, { focus: true });
+//   v.setStyle('receptor', 'surface'); v.setStyle('peptide', 'ballstick');
+//   v.setColorMode('chain');  v.setContacts(data);  v.setBox({center, size});
+//
+// Everything here is drawing. No contact or interaction geometry is computed in this file: the dashed
+// lines and the contact residue list come from the server (/api/jobs/<id>/contacts), which types atoms
+// with the same code the scorer uses (scoring/interaction_map.py).
+
+import { assetUrl } from '../config.mjs';
+
+let libPromise = null;
+
+/** Load the vendored 3Dmol.js once. Rejects if the file is missing — the caller then keeps the old stage. */
+export function loadViewerLib() {
+  if (libPromise) return libPromise;
+  libPromise = new Promise((resolve, reject) => {
+    if (window['3Dmol']) { resolve(window['3Dmol']); return; }
+    const s = document.createElement('script');
+    s.src = assetUrl('vendor/3Dmol-min.js');
+    s.async = true;
+    s.onload = () => (window['3Dmol'] ? resolve(window['3Dmol']) : reject(new Error('3Dmol.js set no global.')));
+    s.onerror = () => reject(new Error('Could not load static/vendor/3Dmol-min.js.'));
+    document.head.append(s);
+  });
+  return libPromise;
+}
+
+// ---- residue classes -------------------------------------------------------------------------
+// A mirror of _restype() in src/hybridock_pep/scoring/interaction_map.py, so "by residue type" colours
+// residues into the same four classes the scorer itself types them into. Keep the two in step.
+const POS_RES = ['LYS', 'ARG'], NEG_RES = ['ASP', 'GLU'];
+const POL_RES = ['SER', 'THR', 'ASN', 'GLN', 'TYR', 'HIS', 'CYS'];
+const AROM_RES = ['PHE', 'TYR', 'TRP', 'HIS'];
+
+/** 'chg' | 'pol' | 'aro' | 'hyd' — the scorer's own order: charged, then polar, then aromatic, then the rest. */
+export function resClass(resn) {
+  const r = (resn || '').toUpperCase();
+  if (POS_RES.includes(r) || NEG_RES.includes(r)) return 'chg';
+  if (POL_RES.includes(r)) return 'pol';
+  if (AROM_RES.includes(r)) return 'aro';
+  return 'hyd';
+}
+
+export const RES_CLASS_LABEL = { chg: 'Charged', pol: 'Polar', aro: 'Aromatic', hyd: 'Hydrophobic' };
+const RES_CLASS_COLOR = { chg: '#2f6fd0', pol: '#19a08c', aro: '#9a5bc0', hyd: '#c8973f' };
+const CHAIN_COLORS = ['#8593a8', '#6f9bb5', '#8d86b8', '#5f9e86', '#b58a6f', '#9aa06f'];
+const SS_COLOR = { h: '#d9534f', s: '#3f7fc1', c: '#9aa0aa' };
+const PEPTIDE_COLOR = '#ff9500';
+const CONTACT_COLOR = '#ff6a00'; //      a receptor residue the peptide touches
+const QUIET_COLOR = '#b9bfc8'; //        everything it does not
+const COMPARE_COLOR = '#19a08c'; //      the second pose in "compare two poses"
+
+export const COLOR_MODES = [
+  { id: 'chain', label: 'Chain' },
+  { id: 'element', label: 'Element' },
+  { id: 'restype', label: 'Residue type' },
+  { id: 'ss', label: 'Structure' },
+  { id: 'contact', label: 'Contacts' },
+];
+
+export const STYLES = [
+  { id: 'cartoon', label: 'Cartoon' },
+  { id: 'surface', label: 'Surface' },
+  { id: 'sticks', label: 'Sticks' },
+  { id: 'ballstick', label: 'Ball & stick' },
+  { id: 'spheres', label: 'Spheres' },
+  { id: 'lines', label: 'Lines' },
+];
+
+const resKey = (atom) => `${atom.chain || ''}:${atom.resi}`;
+
+/**
+ * Make the viewer. Resolves to null when 3Dmol or WebGL is unavailable, so the caller can fall back
+ * to the canvas stage instead of showing an empty box.
+ */
+export async function createMolViewer(container) {
+  let $3Dmol;
+  try { $3Dmol = await loadViewerLib(); } catch { return null; }
+  let viewer;
+  try {
+    viewer = $3Dmol.createViewer(container, { backgroundAlpha: 0, antialias: true, cartoonQuality: 6 });
+  } catch { return null; }
+  if (!viewer) return null;
+  return new MolViewer(viewer, $3Dmol, container);
+}
+
+class MolViewer {
+  constructor(viewer, lib, container) {
+    this.v = viewer;
+    this.lib = lib;
+    this.el = container;
+    this.receptor = null; //   3Dmol model, loaded once
+    this.peptide = null; //    swapped per pose
+    this.ghost = null; //       the compared pose, if any
+    this.surfaces = []; //      surface handles, so they can be removed on a style change
+    this.shapes = []; //        dashed interaction lines + the box
+    this.labels = [];
+    this.hoverLabel = null;
+    this.contacts = null; //    the server's answer for the pose on screen
+    this.style = { receptor: 'cartoon', peptide: 'ballstick' };
+    this.colorMode = 'chain';
+    this.showInteractions = true;
+    this.box = null;
+    this.showBox = false;
+    this.onPick = null;
+
+    this.el.addEventListener('dblclick', () => this.resetView());
+    this._bindPicking();
+  }
+
+  // ---- models ------------------------------------------------------------------------------
+  /** Parse the receptor once. Styles and later poses are applied on top of it without re-parsing. */
+  setReceptor(pdbText) {
+    if (this.receptor) this.v.removeModel(this.receptor);
+    this.receptor = this.v.addModel(pdbText, 'pdb');
+    this.v.setViewStyle({ style: 'outline', color: 'black', width: 0.03 });
+    this._restyle();
+    this.v.zoomTo();
+    this.v.render();
+  }
+
+  /** Swap the peptide pose. `focus` glides the camera to the pocket instead of jumping. */
+  setPeptide(pdbText, { focus = false } = {}) {
+    if (this.peptide) this.v.removeModel(this.peptide);
+    this.peptide = pdbText ? this.v.addModel(pdbText, 'pdb') : null;
+    this.contacts = null; //   the lines belong to the pose that has just left
+    this._restyle();
+    if (focus) this.focusPocket();
+    this.v.render();
+  }
+
+  /** The second pose of a comparison, drawn in its own colour (null clears it). */
+  setComparePose(pdbText) {
+    if (this.ghost) { this.v.removeModel(this.ghost); this.ghost = null; }
+    if (pdbText) this.ghost = this.v.addModel(pdbText, 'pdb');
+    this._restyle();
+    this.v.render();
+  }
+
+  hasCompare() { return !!this.ghost; }
+
+  // ---- style and colour --------------------------------------------------------------------
+  setStyle(which, style) { this.style[which] = style; this._restyle(); this.v.render(); }
+
+  setColorMode(mode) { this.colorMode = mode; this._restyle(); this.v.render(); }
+
+  /** The server's contact answer for the pose on screen: { residues, bonds }. Null = not available. */
+  setContacts(data) {
+    this.contacts = data;
+    this._contactKeys = new Set((data?.residues || []).map((r) => `${r.chain || ''}:${r.res}`));
+    this._restyle();
+    this.v.render();
+  }
+
+  setInteractions(on) { this.showInteractions = on; this._restyle(); this.v.render(); }
+
+  setBox(box) { this.box = box; this._restyle(); this.v.render(); }
+
+  setBoxVisible(on) { this.showBox = on; this._restyle(); this.v.render(); }
+
+  /** A colour function for one model, following the active colour mode. */
+  _colorFunc(role) {
+    const mode = this.colorMode;
+    if (role === 'ghost') return () => COMPARE_COLOR;
+    if (mode === 'restype') return (atom) => RES_CLASS_COLOR[resClass(atom.resn)];
+    if (mode === 'ss') return (atom) => SS_COLOR[atom.ss] || SS_COLOR.c;
+    if (mode === 'chain') {
+      if (role === 'peptide') return () => PEPTIDE_COLOR;
+      return (atom) => CHAIN_COLORS[(atom.chain || 'A').charCodeAt(0) % CHAIN_COLORS.length];
+    }
+    if (mode === 'contact') {
+      if (role === 'peptide') return () => PEPTIDE_COLOR;
+      if (!this._contactKeys?.size) return () => QUIET_COLOR;
+      return (atom) => (this._contactKeys.has(resKey(atom)) ? CONTACT_COLOR : QUIET_COLOR);
+    }
+    return null; // 'element': 3Dmol's own Jmol element colours, below
+  }
+
+  /** One style spec for 3Dmol, with the colour mode folded in. */
+  _spec(style, role) {
+    const fn = this._colorFunc(role);
+    const c = fn ? { colorfunc: fn } : { colorscheme: 'Jmol' };
+    switch (style) {
+      case 'sticks': return { stick: { radius: role === 'receptor' ? 0.12 : 0.16, ...c } };
+      case 'ballstick': return { stick: { radius: 0.11, ...c }, sphere: { scale: 0.24, ...c } };
+      case 'spheres': return { sphere: { scale: 0.9, ...c } };
+      case 'lines': return { line: { linewidth: 2, ...c } };
+      case 'surface': return { cartoon: { ...c, opacity: 0.9, thickness: 0.3 } }; // the surface itself is added separately
+      default: return { cartoon: { ...c, thickness: 0.4, arrows: true } };
+    }
+  }
+
+  _restyle() {
+    const v = this.v;
+    for (const s of this.surfaces) { try { v.removeSurface(s); } catch { /* already gone */ } }
+    this.surfaces = [];
+    for (const s of this.shapes) { try { v.removeShape(s); } catch { /* already gone */ } }
+    this.shapes = [];
+    for (const l of this.labels) { try { v.removeLabel(l); } catch { /* already gone */ } }
+    this.labels = [];
+    v.setStyle({}, {});
+
+    if (this.receptor) {
+      const sel = { model: this.receptor };
+      v.setStyle(sel, this._spec(this.style.receptor, 'receptor'));
+      if (this.style.receptor === 'surface') this._addSurface(sel);
+    }
+    if (this.peptide) v.setStyle({ model: this.peptide }, this._spec(this.style.peptide, 'peptide'));
+    if (this.peptide && this.style.peptide === 'surface') this._addSurface({ model: this.peptide });
+    if (this.ghost) v.setStyle({ model: this.ghost }, this._spec('sticks', 'ghost'));
+
+    if (this.showInteractions) this._drawInteractions();
+    if (this.showBox && this.box) this._drawBox();
+  }
+
+  _addSurface(sel) {
+    const fn = this._colorFunc(sel.model === this.receptor ? 'receptor' : 'peptide');
+    const style = { opacity: 0.55, ...(fn ? { colorfunc: fn } : { colorscheme: 'Jmol' }) };
+    try {
+      const handle = this.v.addSurface(this.lib.SurfaceType.VDW, style, sel, sel);
+      // 3Dmol returns either a handle or a promise of one, depending on the build.
+      if (handle && typeof handle.then === 'function') handle.then((h) => { this.surfaces.push(h?.surfid ?? h); this.v.render(); });
+      else this.surfaces.push(handle?.surfid ?? handle);
+    } catch { /* a surface is a nicety: a failure must not blank the viewer */ }
+  }
+
+  /**
+   * The receptor residues the peptide touches, as sticks with labels, plus dashed H-bonds and salt
+   * bridges. Every number here was computed by the server from the real pose file.
+   */
+  _drawInteractions() {
+    const data = this.contacts;
+    if (!data) return;
+    const v = this.v;
+    for (const r of data.residues || []) {
+      const sel = { model: this.receptor, chain: r.chain || undefined, resi: r.res };
+      v.addStyle(sel, { stick: { radius: 0.13, colorfunc: (atom) => RES_CLASS_COLOR[resClass(atom.resn)] } });
+    }
+    for (const b of data.bonds || []) {
+      this.shapes.push(v.addCylinder({
+        start: { x: b.rec.x, y: b.rec.y, z: b.rec.z },
+        end: { x: b.pep.x, y: b.pep.y, z: b.pep.z },
+        radius: 0.055, dashed: true, fromCap: 1, toCap: 1,
+        color: b.kind === 'saltbridge' ? '#2f6fd0' : '#19a08c',
+      }));
+    }
+    for (const r of (data.residues || []).slice(0, 14)) {
+      if (!r.label_at) continue;
+      this.labels.push(v.addLabel(`${r.resn}${r.res}`, {
+        position: { x: r.label_at[0], y: r.label_at[1], z: r.label_at[2] },
+        fontSize: 11, fontColor: '#ffffff', backgroundColor: '#1d1d1f', backgroundOpacity: 0.62,
+        borderThickness: 0, inFront: true, alignment: 'center',
+      }));
+    }
+  }
+
+  _drawBox() {
+    const { center, size } = this.box;
+    this.shapes.push(this.v.addBox({
+      center: { x: center[0], y: center[1], z: center[2] },
+      dimensions: { w: size, h: size, d: size },
+      color: '#0071e3', opacity: 0.1, wireframe: true,
+    }));
+  }
+
+  // ---- camera ------------------------------------------------------------------------------
+  resetView() { this.v.zoomTo({}, 400); this.v.render(); }
+
+  /** Glide to the peptide and the pocket around it. */
+  focusPocket() {
+    if (!this.peptide) { this.resetView(); return; }
+    this.v.zoomTo({ model: this.peptide }, 500);
+    this.v.zoom(0.42, 500); // back off so the pocket, not just the peptide, is in frame
+    this.v.render();
+  }
+
+  focusResidue(chain, resi) {
+    this.v.zoomTo({ model: this.receptor, chain: chain || undefined, resi }, 450);
+    this.v.zoom(0.5, 450);
+    this.v.render();
+  }
+
+  resize() { this.v.resize(); this.v.render(); }
+
+  pngURI() { this.v.render(); return this.v.pngURI(); }
+
+  destroy() {
+    try { this.v.clear(); } catch { /* already torn down */ }
+    try { this.v.removeAllModels(); } catch { /* already torn down */ }
+  }
+
+  // ---- hover and click ---------------------------------------------------------------------
+  _bindPicking() {
+    const v = this.v;
+    const show = (atom) => {
+      if (this.hoverLabel) { v.removeLabel(this.hoverLabel); this.hoverLabel = null; }
+      if (!atom) return;
+      const chain = atom.chain ? ` · chain ${atom.chain}` : '';
+      this.hoverLabel = v.addLabel(`${atom.resn} ${atom.resi}${chain}`, {
+        position: atom, fontSize: 12, fontColor: '#ffffff', backgroundColor: '#1d1d1f',
+        backgroundOpacity: 0.78, borderThickness: 0, inFront: true,
+      });
+      v.render();
+    };
+    v.setHoverable({}, true, (atom) => show(atom), () => show(null));
+    v.setClickable({}, true, (atom) => {
+      if (!atom) return;
+      this.focusResidue(atom.chain, atom.resi);
+      this.onPick?.({ chain: atom.chain, res: atom.resi, resn: atom.resn });
+    });
+  }
+}

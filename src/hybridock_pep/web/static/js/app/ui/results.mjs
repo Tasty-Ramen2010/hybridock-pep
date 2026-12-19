@@ -5,6 +5,7 @@ import { h, saveBlob } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { compareResultView } from './compare.mjs';
 import { loadProtein } from '../structures.mjs';
+import { mountViewer } from './viewer-panel.mjs';
 import { demoAdapter, adapterFor } from '../adapter.mjs';
 import { TYPICAL_ERROR } from '../config.mjs';
 import { peptideStats } from '../peptide.mjs';
@@ -40,6 +41,7 @@ export function commandBlock(result) {
 export function mountResults(ctx) {
   const { store, stage, go, param } = ctx;
   let alive = true;
+  let viewer = null; // the real 3D viewer, once it has loaded; null means the canvas stage is doing the job
   const entry = (store.get().history || []).find((e) => e.id === param);
   const el = h('section', { class: 'screen results' });
 
@@ -111,19 +113,37 @@ export function mountResults(ctx) {
     panel.replaceChildren(...kids);
 
     stageFor(result.protein, result.peptide.length, isScore ? result.ca : result.poses[0]?.ca, result);
+
+    function markRow(rank) {
+      el._table?.querySelectorAll('tr[data-rank]').forEach((tr) => tr.setAttribute('aria-selected', String(Number(tr.dataset.rank) === rank)));
+    }
+
     function selectPose(rank) {
+      markRow(rank);
+      if (viewer) { viewer.selectPose(rank); return; } // the real viewer owns the pose label too
       const poseLabel = el.querySelector('.pose-label');
       adapterFor(result).loadPose(result, rank).then((pts) => {
         if (!alive) return;
         if (!pts) { toast('That pose file isn’t available.'); return; }
         stage.setPeptideMode('dock');
         stage.setDockPose(pts);
-        el._table.querySelectorAll('tr[data-rank]').forEach((tr) => tr.setAttribute('aria-selected', String(Number(tr.dataset.rank) === rank)));
         poseLabel.textContent = `Pose ${rank} of ${result.poses.length}`;
       });
     }
     if (!isScore && result.poses.length) selectPose(1);
     if (isScore) el.querySelector('.pose-label').textContent = 'Your pose, scored';
+
+    // The real molecular viewer loads on top of all of the above. If it can't (no WebGL, or the vendored
+    // 3Dmol.js is missing) nothing happens and the canvas stage keeps the screen exactly as it was.
+    mountViewer({ result, adapter: adapterFor(result), toast, onPoseChange: markRow })
+      .then((panel) => {
+        if (!alive || !panel) return;
+        viewer = panel;
+        stage.setVisible(false); // park the ambient canvas: this screen has a real viewer now
+        slot.replaceChildren(panel.el);
+        panel.selectPose(isScore ? null : (result.poses[0]?.rank ?? 1));
+      })
+      .catch(() => { /* keep the canvas stage */ });
   }
 
   /** Put the protein, the search box and the peptide pose on the stage. */
@@ -151,5 +171,5 @@ export function mountResults(ctx) {
     } catch (err) { toast(err.message, 6000); }
   }
 
-  return { el, destroy() { alive = false; } };
+  return { el, destroy() { alive = false; viewer?.destroy(); } };
 }

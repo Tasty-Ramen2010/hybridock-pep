@@ -57,6 +57,20 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
 const newId = (prefix) => `${prefix}_${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
 const round1 = (v) => Math.round(v * 10) / 10;
 
+/**
+ * A peptide-only PDB from flat C-alpha coordinates. Demo poses are the only place we have to invent one:
+ * a real run's pose file is read from disk. Alanine C-alphas, so a viewer can draw a trace of the pose.
+ */
+function caToPdb(ca, n, remark) {
+  const lines = remark ? [`REMARK   ${remark}`] : [];
+  for (let i = 0; i < n; i++) {
+    const [x, y, z] = [ca[i * 3], ca[i * 3 + 1], ca[i * 3 + 2]];
+    lines.push(`ATOM  ${String(90000 + i).padStart(5)}  CA  ALA Z${String(i + 1).padStart(4)}    ${x.toFixed(3).padStart(8)}${y.toFixed(3).padStart(8)}${z.toFixed(3).padStart(8)}  1.00  0.00           C`);
+  }
+  lines.push('TER', 'END');
+  return lines.join('\n') + '\n';
+}
+
 /* ================================================================================================
  * DEMO ADAPTER — pretend results, repeatable from the inputs, clearly labelled "Demo".
  * ============================================================================================== */
@@ -206,6 +220,16 @@ const mockAdapter = {
     return pose?.ca ? Float32Array.from(pose.ca) : null;
   },
 
+  /**
+   * The pose as PDB text for the 3D viewer. A demo pose has no atoms beyond its C-alphas, so this is a
+   * C-alpha trace — enough to draw, never enough to measure. Real runs read the actual pose file.
+   */
+  async loadPoseText(result, rank) {
+    const pose = result.poses?.find((p) => p.rank === rank) || (rank == null && result.ca ? { ca: result.ca } : null);
+    if (!pose?.ca) return null;
+    return caToPdb(pose.ca, pose.ca.length / 3, 'DEMO: synthetic C-alpha trace from the HybriDock-Pep demo adapter. Not a real prediction.');
+  },
+
   /** Build a downloadable file. Demo files are named *_DEMO so they can't be mistaken for real output. */
   async download(result, what) {
     if (what === 'ranked_csv') {
@@ -215,16 +239,10 @@ const mockAdapter = {
     }
     if (what === 'best_pose') {
       const { text } = await loadProtein(result.protein);
-      const ca = result.poses[0].ca;
-      const lines = ['REMARK   DEMO: synthetic pose from the HybriDock-Pep demo adapter. Not a real prediction.'];
-      lines.push(...text.split('\n').filter((l) => l.startsWith('ATOM')));
-      lines.push('TER');
-      for (let i = 0; i < result.peptide.length; i++) {
-        const [x, y, z] = [ca[i * 3], ca[i * 3 + 1], ca[i * 3 + 2]];
-        lines.push(`ATOM  ${String(90000 + i).padStart(5)}  CA  ALA Z${String(i + 1).padStart(4)}    ${x.toFixed(3).padStart(8)}${y.toFixed(3).padStart(8)}${z.toFixed(3).padStart(8)}  1.00  0.00           C`);
-      }
-      lines.push('TER', 'END');
-      return { filename: 'best_pose_DEMO.pdb', blob: new Blob([lines.join('\n') + '\n'], { type: 'chemical/x-pdb' }) };
+      const body = ['REMARK   DEMO: synthetic pose from the HybriDock-Pep demo adapter. Not a real prediction.',
+        ...text.split('\n').filter((l) => l.startsWith('ATOM')), 'TER'].join('\n') + '\n'
+        + caToPdb(result.poses[0].ca, result.peptide.length);
+      return { filename: 'best_pose_DEMO.pdb', blob: new Blob([body], { type: 'chemical/x-pdb' }) };
     }
     throw new Error("Demo runs don't create a run folder. With the live backend this downloads the whole folder.");
   },
@@ -565,6 +583,39 @@ const liveAdapter = {
       catch { return null; }
     }
     return pose.ca.length === result.peptide.length * 3 ? Float32Array.from(pose.ca) : null;
+  },
+
+  /**
+   * The pose file itself, as PDB text, for the 3D viewer (full atoms — the C-alpha list is not enough to
+   * draw side chains). Cached per pose. Null when the server no longer has the run, which is why the
+   * viewer always keeps a C-alpha fallback.
+   */
+  async loadPoseText(result, rank) {
+    if (rank == null) { // a scored structure: the user's own pose, of which History keeps the C-alphas
+      return result.ca ? caToPdb(result.ca, result.ca.length / 3, 'C-alpha trace of the scored pose.') : null;
+    }
+    const pose = result.poses?.find((p) => p.rank === rank);
+    if (!pose || !result.jobId || !pose.file) return null;
+    if (pose.text == null) {
+      try { pose.text = await API.text(poseUrl(result.jobId, pose.file)); }
+      catch { pose.text = pose.ca ? caToPdb(pose.ca, pose.ca.length / 3, 'C-alpha trace kept in History: the run is no longer on the server, so side chains are not available.') : null; }
+    }
+    return pose.text;
+  },
+
+  /**
+   * Receptor residues this pose touches, plus its H-bonds and salt bridges, computed by the server from
+   * the real pose file with the scorer's own atom typing (scoring/interaction_map.py). Null when the run
+   * is no longer on the server.
+   */
+  async loadContacts(result, rank) {
+    const pose = result.poses?.find((p) => p.rank === rank);
+    if (!pose || !result.jobId || !pose.file) return null;
+    if (pose.contacts === undefined) {
+      try { pose.contacts = await API.get(`/api/jobs/${result.jobId}/contacts?name=${encodeURIComponent(pose.file)}`); }
+      catch { pose.contacts = null; }
+    }
+    return pose.contacts;
   },
 
   async download(result, what) {
