@@ -21,10 +21,15 @@
       // Saved choice first; otherwise follow the system light/dark setting.
       document.documentElement.dataset.theme = s.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
       if (s.mode) document.documentElement.dataset.mode = s.mode;
+      // First visit in this tab, on the home route, with motion allowed: play the opening sequence (js/app/ui/intro.mjs).
+      if (!location.hash.replace(/^#\/?/, '') && !sessionStorage.getItem('hp-intro') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        document.documentElement.classList.add('intro-on', 'intro-brand');
+      }
     } catch (e) { /* storage unavailable: defaults are fine */ }
   </script>
 </head>
 <body>
+  <div id="intro" aria-hidden="true"></div>
   <!-- The single full-page canvas: the floating protein lives here, behind everything. -->
   <canvas id="stage" aria-hidden="true"></canvas>
 

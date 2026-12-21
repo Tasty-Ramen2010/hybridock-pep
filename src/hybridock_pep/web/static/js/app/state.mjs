@@ -9,7 +9,7 @@ function systemTheme() {
   try { return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; } catch { return 'light'; }
 }
 
-const SAVED = ['mode', 'theme', 'accent', 'userName', 'history', 'runsTotal', 'activeRun'];
+const SAVED = ['mode', 'look', 'theme', 'accent', 'userName', 'history', 'runsTotal', 'activeRun'];
 const MAX_HISTORY = 30;
 
 function load() {
@@ -59,6 +59,7 @@ export function createStore() {
   let state = {
     mode: saved.mode || 'guided',
     theme: saved.theme || systemTheme(),
+    look: new URLSearchParams(location.search).get('look') === 'ascii' ? 'ascii' : saved.look || 'std', //          'std' (toon 3D) or 'ascii' (everything drawn in characters)
     accent: saved.accent || 'blue',
     userName: saved.userName && saved.userName !== 'there' ? saved.userName : '', // empty until the visitor adds one
     runsTotal: Number.isFinite(saved.runsTotal) ? saved.runsTotal : (Array.isArray(saved.history) ? saved.history.length : 0), // lifetime count: History keeps only the last 30

@@ -19,8 +19,8 @@
   --accent-line: color-mix(in srgb, var(--accent) 42%, transparent);
 
   /* ---- the two molecule colours (always the same: protein cool gray, peptide orange) ---- */
-  --protein: #8593a8;
-  --peptide: #ff9500;
+  --protein: #b07cff;
+  --peptide: #ffc933;
 
   /* ---- light appearance (default follows the system; the avatar menu overrides it) ---- */
   --bg: #ffffff;

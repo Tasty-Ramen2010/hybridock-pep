@@ -85,7 +85,7 @@ export function mountSetup(ctx) {
       picker.deactivate();
       stage.setBox(null);
       stage.setPeptideMode('float');
-      hint.textContent = step === 3 ? 'HybriDock-Pep will search the whole protein.' : 'Drag to rotate. The floating peptide is just for show and not to scale.';
+      hint.textContent = step === 3 ? 'HybriDock-Pep will search the whole protein.' : 'Drag to rotate.';
     }
   }
 
@@ -164,7 +164,7 @@ export function mountSetup(ctx) {
     if (S().proteinRef) status.replaceChildren(structure ? icon('check', 18) : '', structure ? `${structure.ca.length.toLocaleString()} residues loaded.` : '');
     return [
       title('Choose a protein', 'Receptor structure (PDB)'),
-      note('The protein is what your peptide tries to stick to. Pick one below, search the Protein Data Bank, or upload your own structure.'),
+      note('Pick one, search the PDB, or upload.'),
       search, list,
       h('div', { class: 'row' }, h('button', { class: 'btn sm', type: 'button', onClick: () => file.click() }, icon('upload', 16), 'Upload my own PDB file'), file),
       status,

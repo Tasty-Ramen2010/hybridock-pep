@@ -8,6 +8,9 @@ import { Stage } from './stage/stage.mjs';
 import { adapter, initAdapter } from './adapter.mjs';
 import { createStore } from './state.mjs';
 import { createRunner } from './runner.mjs';
+import { startIntro } from './ui/intro.mjs';
+import { mountCursorAscii } from './ui/cursor-ascii.mjs';
+import { decode } from './ui/ascii-text.mjs';
 import { ACCENTS, TYPICAL_ERROR, assetUrl } from './config.mjs';
 import { mountTopbar } from './ui/topbar.mjs';
 import { toast } from './ui/toast.mjs';
@@ -21,6 +24,7 @@ import { mountResults } from './ui/results.mjs';
 import { mountCompare } from './ui/compare.mjs';
 import { mountScore } from './ui/score.mjs';
 import { mountGuide } from './ui/guide.mjs';
+import { mountViewerScreen } from './ui/viewer-screen.mjs';
 
 const store = createStore();
 const stage = new Stage(document.getElementById('stage'));
@@ -35,6 +39,7 @@ const SCREENS = {
   predict: { mount: mountSetup, title: 'Predict binding' },
   compare: { mount: mountCompare, title: 'Compare two proteins' },
   score: { mount: mountScore, title: 'Score a structure' },
+  viewer: { mount: mountViewerScreen, title: 'Viewer' },
   guide: { mount: mountGuide, title: 'Guide' },
   running: { mount: mountRunning, title: 'Running…' },
   results: { mount: mountResults, title: 'Results' },
@@ -46,6 +51,7 @@ function applyAppearance() {
   const root = document.documentElement;
   root.dataset.theme = theme;
   root.dataset.mode = mode;
+  root.dataset.look = store.get().look;
   const a = ACCENTS.find((x) => x.id === accent) || ACCENTS[0];
   root.style.setProperty('--accent', a[theme]);
   root.style.setProperty('--link', theme === 'dark' ? a.linkDark : a.linkLight);
@@ -53,8 +59,8 @@ function applyAppearance() {
 }
 let lastLook = '';
 store.subscribe((s) => {
-  const look = `${s.theme}|${s.mode}|${s.accent}`;
-  if (look !== lastLook) { lastLook = look; applyAppearance(); }
+  const look = `${s.theme}|${s.mode}|${s.accent}|${s.look}`;
+  if (look !== lastLook) { const reRender = lastLook && lastLook.split('|')[3] !== s.look; lastLook = look; applyAppearance(); if (reRender && current) render(); } // another look: redraw this screen
 });
 
 // ---- router ----
@@ -77,11 +83,13 @@ async function render() {
   stage.setVisible(true); // a screen may have parked it for its own viewer
   current = def.mount({ ...ctx, param, sub });
   main.replaceChildren(current.el);
+  current.el.dataset.path = `~/hybridock-pep/${name || 'home'}${param ? '/' + param : ''}`; // the terminal prompt line above every screen
   document.title = name in SCREENS && name !== '' ? `${def.title} · HybriDock-Pep` : 'HybriDock-Pep: see how a peptide binds a protein';
   stage.setSlot(current.el.querySelector('[data-stage-slot]'));
   window.scrollTo(0, 0);
   if (!firstRender) main.focus({ preventScroll: true }); // after in-app navigation, move focus to the new screen
   firstRender = false;
+  current.el.querySelectorAll('h1, .eyebrow, .section-head h2').forEach((n, i) => decode(n, { delay: 80 * i, duration: 600 })); // headings decode in
   void token;
 }
 
@@ -96,6 +104,9 @@ function applyBackendExamples(proteins) {
     });
   }
 }
+
+const intro = document.documentElement.classList.contains('intro-on') ? startIntro() : null;
+mountCursorAscii();
 
 async function boot() {
   try { sessionStorage.removeItem('hp-retry'); } catch { /* storage unavailable */ } // the page started: re-arm the one-time retry
@@ -112,11 +123,13 @@ async function boot() {
   if (!store.get().historySeeded) store.set({ history: adapter.kind === 'demo' ? seedHistory(store.get().proteins) : [], historySeeded: true });
   applyAppearance();
   mountTopbar(ctx);
+  intro?.brand(document.querySelector('.brand-text'));
   main.after(h('footer', { class: 'site-foot' },
-    h('p', {}, `A predicted binding strength is an estimate. One ΔG is typically off by about ±${TYPICAL_ERROR} kcal/mol, so use it to compare and rank, not as a measurement.`),
+    h('p', {}, `ΔG is an estimate: typically ±${TYPICAL_ERROR} kcal/mol.`),
     h('nav', { 'aria-label': 'More' }, h('a', { href: '#/guide' }, 'Guide'), h('a', { href: 'https://github.com/Tasty-Ramen2010/hybridock-pep', target: '_blank', rel: 'noopener noreferrer' }, 'Project on GitHub'))));
   addEventListener('hashchange', render);
   render();
+  intro?.bootDone();
   resumeActiveRun();
 }
 

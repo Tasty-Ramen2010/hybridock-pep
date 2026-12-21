@@ -1,0 +1,150 @@
+/* ascii.css — the terminal-flavoured layer: the opening sequence, the glass navigation pill, the cursor glyphs,
+   and small ASCII details (bracketed tags, // headings). Loaded last. Monochrome on purpose: ink and grays only. */
+
+:root {
+  --pill: rgba(127, 127, 140, 0.14);
+  --pill-edge: rgba(0, 0, 0, 0.07);
+  --lens: linear-gradient(180deg, rgba(255,255,255,0.95), rgba(255,255,255,0.6));
+  --lens-shadow: 0 2px 10px rgba(0,0,0,0.14), 0 0 0 0.5px rgba(0,0,0,0.08);
+}
+:root[data-theme='dark'] {
+  --pill: rgba(255, 255, 255, 0.08);
+  --pill-edge: rgba(255, 255, 255, 0.14);
+  --lens: linear-gradient(180deg, rgba(255,255,255,0.26), rgba(255,255,255,0.12));
+  --lens-shadow: 0 2px 14px rgba(0,0,0,0.5), 0 0 0 0.5px rgba(255,255,255,0.22);
+}
+
+/* ---------- the opening sequence ---------- */
+#intro { position: fixed; inset: 0; z-index: 90; background: #000; pointer-events: auto; }
+html:not(.intro-on):not(.intro-float) #intro { pointer-events: none; }
+#intro canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+html.intro-on #app { opacity: 0; }
+#app { transition: opacity 0.7s var(--ease); }
+html.intro-brand .brand-text { opacity: 0; }
+.brand-text { transition: opacity 0.4s var(--ease); }
+.intro-title { position: fixed; margin: 0; pointer-events: none; }
+html:not(.intro-on) #intro { background: transparent; }
+
+/* ---------- the brand, now in mono ---------- */
+.brand-text { font-family: var(--font-mono); font-weight: 600; letter-spacing: -0.04em; font-size: 16px; }
+
+/* ---------- the top bar: brand left, glass pill truly centred, actions right ---------- */
+.topbar { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+.nav-links { gap: clamp(8px, 2.4vw, 32px); }
+.nav-links a { padding: 0 6px; min-height: 36px; border-radius: 0; color: var(--ink-3); font: 500 13px var(--font-mono); letter-spacing: 0.01em; text-transform: lowercase; }
+.nav-links a::before { content: '/'; margin-right: 2px; opacity: 0.4; }
+.nav-links a[aria-current='page'], .nav-links a:hover { color: var(--ink); }
+.nav-links a[aria-current='page'] { box-shadow: inset 0 -1.5px 0 var(--ink); }
+@media (max-width: 900px) { .topbar { grid-template-columns: 1fr auto; } }
+
+/* ---------- the cursor glyphs ---------- */
+.cursor-ascii { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 100; pointer-events: none; }
+
+/* ---------- small ASCII details ---------- */
+.eyebrow { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.02em; text-transform: lowercase; }
+.eyebrow::before { content: '[ '; opacity: 0.55; }
+.eyebrow::after { content: ' ]'; opacity: 0.55; }
+.section-head h2::before, .method h2::before { content: '// '; font-family: var(--font-mono); color: var(--ink-3); font-weight: 400; }
+.stat .value, .start-card .tech, .method-steps .n { font-family: var(--font-mono); }
+.method-steps .n::before { content: '['; } .method-steps .n::after { content: ']'; }
+.site-foot::before { content: '─────────────────────────  ◇  ─────────────────────────'; display: block; margin-bottom: 18px; font: 12px var(--font-mono); color: var(--ink-3); overflow: hidden; white-space: nowrap; }
+.start-card::before, .start-card::after { position: absolute; font: 13px/1 var(--font-mono); color: var(--ink-3); opacity: 0.6; }
+.start-card { position: relative; }
+.start-card::before { content: '+'; top: 12px; left: 14px; } .start-card::after { content: '+'; right: 14px; bottom: 12px; }
+
+@media (prefers-reduced-motion: reduce) { #intro, .cursor-ascii { display: none; } html.intro-on #app { opacity: 1; } }
+
+.display, .home .home-title { word-spacing: 0.12em; }
+
+/* ---------- a terminal prompt above every screen ---------- */
+.screen[data-path]::before { content: attr(data-path) ' ▌'; display: block; margin-bottom: 14px; font: 12px var(--font-mono); color: var(--ink-3); letter-spacing: 0.02em; }
+.home[data-path]::before { display: none; }
+
+/* ---------- Mol3D: the engine's two outputs ---------- */
+.mol3d { position: relative; overflow: hidden; user-select: none; -webkit-user-select: none; }
+.mol3d-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.mol3d-ascii { position: absolute; inset: 0; margin: 0; font: 12px/13px var(--font-mono); letter-spacing: 0; white-space: pre; pointer-events: none; overflow: hidden; }
+.mol3d-rec { color: #8b93a8; }
+.mol3d-ghost { color: #ffd23f; opacity: 0.5; }
+.mol3d-pep { color: #ffd23f; font-weight: 700; text-shadow: 0 0 6px rgba(255,210,63,0.45); }
+.mol3d-link { color: #78ffd6; }
+.home .hero-canvas { pointer-events: auto; }
+
+/* ---------- the docking animation on the running screen ---------- */
+.dock-wrap { position: relative; height: clamp(300px, 46vh, 460px); margin-bottom: 20px; border-radius: 28px; overflow: hidden; background: radial-gradient(90% 90% at 50% 40%, #12141d, #07070c); }
+.dock-view { position: absolute; inset: 0; }
+.dock-hud { position: absolute; left: 20px; bottom: 16px; margin: 0; font: 12px/1.5 var(--font-mono); color: #b9bfd0; pointer-events: none; white-space: pre; }
+.ascii-bar { display: none; margin: 8px 0; font-size: 14px; }
+
+/* ---------- the dedicated viewer ---------- */
+.viewer-screen { max-width: none; padding-bottom: 24px; }
+.vscreen-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.vscreen-bar h1 { font-size: clamp(24px, 3vw, 34px); }
+.viewer-full { position: relative; height: calc(100vh - var(--nav-h) - 190px); min-height: 380px; border-radius: 28px; overflow: hidden; background: radial-gradient(90% 90% at 50% 40%, #12141d, #07070c); }
+.viewer-hint { margin-top: 10px; font: 12px var(--font-mono); color: var(--ink-3); }
+
+/* ---------- start cards, shorter now that they carry no paragraph ---------- */
+.start-card { min-height: 0; }
+
+/* ======================= THE ASCII LOOK: html[data-look='ascii'] =======================
+   Everything in the mono face, square corners, one-pixel rules, and controls drawn as [ brackets ]. */
+html[data-look='ascii'] { --font-sans: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; --r-sm: 0; --r-md: 0; --r-lg: 0; --r-pill: 0; }
+html[data-look='ascii'] body { letter-spacing: 0; font-size: 15px; }
+html[data-look='ascii'] :is(.btn, .chip, .seg, .seg button, .field, .vsel, input, select, textarea, .notice, .start-card, .stat, .hero-card, .dock-wrap, .viewer-full, .popover, .recent-card, .badge-demo, .avatar, .bar, .bar i, .group, .card) { border-radius: 0 !important; box-shadow: none; }
+html[data-look='ascii'] :is(.start-card, .stat, .notice, .recent-card, .popover, .field, input, select, textarea, .hero-card, .dock-wrap, .viewer-full) { border: 1px solid var(--ink-3); background: transparent; }
+html[data-look='ascii'] .hero-card, html[data-look='ascii'] .dock-wrap, html[data-look='ascii'] .viewer-full { background: #05060a; border-color: #5c6277; }
+html[data-look='ascii'] .btn { background: transparent; border: 0; padding-inline: 4px; min-height: 34px; color: var(--ink); }
+html[data-look='ascii'] .btn::before { content: '[ '; opacity: 0.6; } html[data-look='ascii'] .btn::after { content: ' ]'; opacity: 0.6; }
+html[data-look='ascii'] .btn.primary { background: var(--ink); color: var(--bg); padding-inline: 12px; }
+html[data-look='ascii'] .home .hero-copy .btn:not(.primary) { color: #f5f5f7; }
+html[data-look='ascii'] .btn.icon::before, html[data-look='ascii'] .btn.icon::after { content: none; }
+html[data-look='ascii'] .seg { background: transparent; border: 1px solid var(--ink-3); padding: 0; }
+html[data-look='ascii'] .seg button[aria-pressed='true'] { background: var(--ink); color: var(--bg); box-shadow: none; }
+html[data-look='ascii'] h1, html[data-look='ascii'] h2, html[data-look='ascii'] h3, html[data-look='ascii'] .display { font-weight: 700; letter-spacing: -0.02em; }
+html[data-look='ascii'] h2::after { content: ' ' '═'  '═'  '═'  '═'  '═'  '═'  '═'  '═'; color: var(--ink-3); font-weight: 400; }
+html[data-look='ascii'] .bar { display: none; }
+html[data-look='ascii'] .ascii-bar { display: block; }
+html[data-look='ascii'] .track { list-style: none; }
+html[data-look='ascii'] .track li::before { content: '[ ] '; white-space: pre; }
+html[data-look='ascii'] .track li.done::before { content: '[x] '; }
+html[data-look='ascii'] .track li.active::before { content: '[>] '; }
+html[data-look='ascii'] .track li, html[data-look='ascii'] .track li::after { background: none; border: 0; }
+html[data-look='ascii'] .topbar { border-bottom: 1px solid var(--ink-3); }
+html[data-look='ascii'] .site-foot::before { content: '+------------------------------------------------------------+'; }
+html[data-look='ascii'] .start-card::before, html[data-look='ascii'] .start-card::after { content: none; }
+html[data-look='ascii'] .avatar { border: 1px solid var(--ink-3); background: transparent; color: var(--ink); }
+html[data-look='ascii'] .stats { background: none; }
+html[data-look='ascii'] .stat .value { font-weight: 700; }
+.dock-wrap { width: min(100%, 980px); }
+.nav-links { gap: clamp(2px, 1.2vw, 20px); }
+.topbar-actions { gap: 2px; }
+.viewer-full, .viewer-full *, .mol3d { pointer-events: auto; }
+@media (max-width: 560px) { .topbar .bar-only { display: none; } .topbar-actions .badge-demo { display: none; } }
+@media (max-width: 560px) { .topbar-actions > .seg { display: none; } }
+
+/* ---------- phones: a lean results toolbar ---------- */
+@media (max-width: 700px) {
+  .viewer-bar .vfield:nth-child(2), .viewer-bar .vfield:nth-child(4) { display: none; }
+  .viewer-bar-tail > :not(:nth-child(3)):not(:nth-child(4)) { display: none; }
+  .vscreen-bar { align-items: flex-start; }
+  .vscreen-bar .row { width: 100%; }
+  .vscreen-bar .vsel { flex: 1; min-width: 0; }
+  .viewer-full { height: 62vh; min-height: 320px; border-radius: 20px; }
+  .dock-wrap { height: 280px; border-radius: 20px; }
+  .hero-card { border-radius: 24px; }
+}
+
+/* ---------- sizing: calmer headings, one row of hero buttons ---------- */
+.section-head h2 { font-size: clamp(18px, 2vw, 22px); }
+.home .hero-copy .row { flex-wrap: nowrap; gap: 4px; }
+.home .hero-copy .btn.lg { padding-inline: 22px; font-size: 16px; }
+.home .hero-copy .btn.ghost.lg { padding-inline: 10px; }
+@media (max-width: 520px) { .home .hero-copy .row { flex-wrap: wrap; } .home .hero-card { min-height: 0; } }
+
+@media (max-width: 760px) {
+  .home .hero-card { display: flex; flex-direction: column; min-height: 0; }
+  .home .hero-canvas { position: relative; inset: auto; order: 2; height: 300px; width: 100%; }
+  .home .hero-copy { min-height: 0; max-width: none; padding: 28px 22px 4px; gap: 14px; }
+  .home .home-title { font-size: clamp(34px, 11vw, 48px); }
+  .recent-dl { display: none; }
+}

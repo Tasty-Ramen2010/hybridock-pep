@@ -1,11 +1,13 @@
 // running.js — a calm full-width progress track while a run is going. Never a blank spinner.
 // The floating molecule behind it is decoration only; the stages and bar are what the run reports.
 
-import { h, mmss } from './dom.mjs';
+import { fill, h, mmss } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { loadProtein } from '../structures.mjs';
 import { RUN_STAGES } from '../config.mjs';
 import { adapter, firstRunPending, noGpu } from '../adapter.mjs';
+import { Mol3D } from '../stage/mol3d.mjs';
+import { createDockAnim } from './dock-anim.mjs';
 
 const COPY = {
   dock: { title: 'Finding how your peptide binds', sub: (j) => `${j.peptide} on ${j.protein.name}, ${j.poses} poses${j.blind ? ', searching the whole protein' : ''}` },
@@ -33,8 +35,11 @@ export function mountRunning(ctx) {
   let logLines = [], lastProgress = null;
   const stopBtn = h('button', { class: 'btn', type: 'button', onClick: () => runner.stop() }, icon('stop', 16), 'Stop');
   const body = h('div', { class: 'run-panel' });
+  const dockHost = h('div', { class: 'dock-view', 'aria-hidden': 'true' });
+  const hudEl = h('pre', { class: 'dock-hud', 'aria-hidden': 'true' });
+  const asciiBar = h('p', { class: 'ascii-bar mono', 'aria-hidden': 'true' });
   const el = h('section', { class: 'screen running', 'aria-labelledby': 'run-title' },
-    h('div', { class: 'stage-slot run-slot', 'data-stage-slot': '' }), body, live);
+    h('div', { class: 'dock-wrap' }, dockHost, hudEl), body, live);
 
   let lastStage = -1, showingError = false;
   function startTimer() {
@@ -55,6 +60,8 @@ export function mountRunning(ctx) {
     steps.forEach((li, i) => { li.className = i < stageIndex ? 'done' : i === stageIndex ? 'active' : ''; li.toggleAttribute('aria-current', i === stageIndex); });
     bar.style.width = `${Math.round(fraction * 100)}%`;
     barWrap.setAttribute('aria-valuenow', String(Math.round(fraction * 100)));
+    const filled = Math.round(fraction * 30);
+    asciiBar.textContent = `[${'#'.repeat(filled)}${'-'.repeat(30 - filled)}] ${String(Math.round(fraction * 100)).padStart(3)}%`;
     counterEl.textContent = counter ? `${RUN_STAGES[stageIndex].label}: ${counter}` : '';
     if (lines?.length && r.progress !== lastProgress) { // (paint also runs on unrelated store changes: take each batch once)
       lastProgress = r.progress;
@@ -71,12 +78,13 @@ export function mountRunning(ctx) {
   }
 
   function paintBody() {
-    body.replaceChildren(
+    fill(body,
       h('div', { class: 'row', style: { justifyContent: 'space-between' } },
         h('div', {}, h('h1', { id: 'run-title' }, copy.title), h('p', { class: 'muted', style: { marginTop: '6px' } }, h('span', { class: 'mono' }, copy.sub(job)))),
         adapter.kind === 'demo' && h('span', { class: 'badge-demo' }, 'Demo')),
       h('ol', { class: 'track', 'aria-label': 'Stages' }, steps),
       barWrap,
+      asciiBar,
       counterEl,
       lateEl,
       h('div', { class: 'run-meta' },
@@ -86,12 +94,12 @@ export function mountRunning(ctx) {
       firstRunPending(adapter.env) && h('p', { class: 'notice', role: 'status' }, h('b', {}, 'First prediction on this computer. '), 'It also downloads about 2.5 GB of model files and prepares some lookup tables, which adds roughly 10 minutes. This happens once.'),
       h('p', { class: 'small muted' },
         adapter.kind === 'demo' ? 'Demo run: the progress and the result are simulated, and short on purpose. ' : noGpu(adapter.env) ? 'This machine has no GPU, so a real run can take tens of minutes or longer, and there is no countdown. You can leave this tab open. ' : 'A real run can take several minutes. You can leave this tab open. ',
-        'The floating molecule is just decoration; the stages above show where the run really is.'));
+        ''));
   }
 
   function paintError(r) {
     clearInterval(timer);
-    body.replaceChildren(h('div', { class: 'error-card', role: 'alert' },
+    fill(body, h('div', { class: 'error-card', role: 'alert' },
       h('h2', {}, r.error.title),
       h('p', {}, r.error.body),
       r.error.detail && h('details', { class: 'adv' }, h('summary', {}, 'Technical details'), h('pre', { class: 'cmd', tabindex: '0', 'aria-label': 'Technical details' }, r.error.detail)),
@@ -108,9 +116,16 @@ export function mountRunning(ctx) {
 
   // backdrop: the chosen protein, with the peptide tumbling around it
   const proteinRef = kind === 'compare' ? job.target.protein : job.protein;
-  stage.setPeptide(job.peptide.length);
-  stage.setPeptideMode('tumble');
-  loadProtein(proteinRef).then(({ structure }) => { if (alive) stage.setProtein(structure); }).catch(() => {});
+  stage.setVisible(false);
+  let mol = null, anim = null;
+  loadProtein(proteinRef).then(({ structure }) => {
+    if (!alive) return;
+    mol = new Mol3D(dockHost, { look: store.get().look === 'ascii' ? 'ascii' : 'gfx', fog: '#07070c' });
+    mol.setReceptor(structure.ca);
+    const s = job.site;
+    anim = createDockAnim({ mol, structure, seq: job.peptide, site: s && Number.isFinite(s.x) ? [s.x, s.y, s.z] : null,
+      getStage: () => Math.min(3, store.get().run.progress?.stageIndex || 0), hud: (t) => { hudEl.textContent = t; } });
+  }).catch(() => {});
 
-  return { el, destroy() { alive = false; clearInterval(timer); unsub(); } };
+  return { el, destroy() { alive = false; clearInterval(timer); unsub(); anim?.destroy(); mol?.destroy(); } };
 }

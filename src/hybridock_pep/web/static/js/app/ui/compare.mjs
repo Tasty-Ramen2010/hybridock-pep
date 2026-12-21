@@ -2,7 +2,7 @@
 //   ΔΔG = ΔG(target) − ΔG(off-target), shown with its 95% interval and a three-way verdict.
 // Also exports compareResultView(), which results.js uses to show a finished comparison.
 
-import { h, readText } from './dom.mjs';
+import { fill, h, readText } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { createSitePicker, defaultSiteFor } from './sitepicker.mjs';
 import { loadProtein, registerUpload } from '../structures.mjs';
@@ -71,7 +71,7 @@ export function mountCompare(ctx) {
     function checkPep() {
       const v = pep();
       pepMsg.className = `msg ${v.level}`;
-      pepMsg.replaceChildren(v.level === 'ok' || v.level === 'warn' ? icon(v.level === 'ok' ? 'check' : 'alert', 18) : v.level === 'error' ? icon('alert', 18) : '', v.message);
+      fill(pepMsg, v.level === 'ok' || v.level === 'warn' ? icon(v.level === 'ok' ? 'check' : 'alert', 18) : v.level === 'error' ? icon('alert', 18) : '', v.message);
       if (v.ok) stage.setPeptide(v.seq.length);
       updateRun();
     }
@@ -83,7 +83,7 @@ export function mountCompare(ctx) {
     const side = () => C()[id];
     const select = h('select', { class: 'field', 'aria-label': `${label} protein`, onChange: onSelect });
     const file = h('input', { type: 'file', accept: '.pdb,.ent,.txt', hidden: true, onChange: onUpload });
-    const about = h('p', { class: 'small muted' });
+    const about = h('p', { class: 'small muted pcard-about' });
     const siteLine = h('p', { class: 'small' });
     const adjust = h('button', { class: 'btn sm', type: 'button', onClick: () => editSite(id) }, icon('columns', 15), 'Adjust the site in 3D');
 
@@ -122,10 +122,9 @@ export function mountCompare(ctx) {
       e.target.value = '';
     }
     refresh();
-    const node = h('article', { class: `card pcard ${id === 'target' ? 'target' : ''}`, onFocusin: () => focusSide(id), onPointerenter: () => focusSide(id) },
+    const node = h('article', { class: `card pcard ${id === 'target' ? 'target' : ''}`, title: hint, onFocusin: () => focusSide(id), onPointerenter: () => focusSide(id) },
       h('span', { class: 'tag' }, label),
-      h('p', { class: 'small muted' }, hint),
-      h('div', {}, h('label', { class: 'field-label' }, 'Protein', h('span', { class: 'tech' }, 'Receptor structure')), select, file),
+      h('div', {}, h('label', { class: 'field-label' }, 'Protein'), select, file),
       about, siteLine, adjust);
     return { el: node, refresh };
   }
@@ -156,8 +155,7 @@ export function mountCompare(ctx) {
     el.replaceChildren(
       h('div', { class: 'page-head' },
         h('h1', {}, 'Compare two proteins'),
-        h('p', { class: 'lede' }, 'Does your peptide prefer one protein over another? Give it a target and a look-alike, and we’ll tell you.')),
-      h('div', { class: 'note guided-only' }, 'Comparing two proteins is more trustworthy than one number, because error they share cancels out.'),
+        h('p', { class: 'lede' }, 'Which protein does it prefer?')),
       h('div', { class: 'panel compare-pep' },
         h('label', { class: 'field-label', for: 'cmp-pep' }, 'Peptide', h('span', { class: 'tech' }, 'Amino acid sequence')), pepInput(), pepMsg),
       h('div', { class: 'vs-grid' }, cards.target.el, slot, cards.offTarget.el),
@@ -260,7 +258,6 @@ export function compareResultView(ctx, result, host, isAlive) {
     h('div', { class: `verdict ${v.id}`, role: 'status' }, icon(v.id === 'none' ? 'info' : 'check', 22), h('div', {}, h('h3', {}, v.title), h('p', { class: 'small' }, v.text))),
     h('p', { class: 'guide-line' }, 'The verdict follows from where the interval sits relative to zero.'),
     h('div', { class: 'two-dg' }, dgCard('Target ΔG', result.target, 'target-card'), dgCard('Off-target ΔG', result.offTarget, '')),
-    h('p', { class: 'small muted' }, 'Comparing two proteins is more trustworthy than a single number, because error they share cancels out.'),
     result.scoreField && result.scoreField !== 'demo' && h('p', { class: 'small muted' }, `Both ΔG values here are the mean of the top ${result.topK ?? 'few'} poses, using the ${SCORE_NAMES[result.scoreField] || result.scoreField}. Comparisons use this physics-based score because the entropy correction in the full ΔG model adds noise to a difference.`),
     Math.abs(result.ddg) < 1 && !result.demo && h('p', { class: 'small muted' }, 'Below about 1 kcal/mol this is a direction, not a measurement: the “charged floor” is the same size.'),
     result.demo && h('p', { class: 'small muted' }, 'Demo: these numbers are simulated from your inputs, not predicted by the docking program.'),

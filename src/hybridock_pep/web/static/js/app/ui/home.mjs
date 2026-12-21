@@ -13,6 +13,8 @@ import { fmtDate, fmtDuration, saveBlob } from './dom.mjs';
 import { openHistory } from './history.mjs';
 import { toast } from './toast.mjs';
 import { createMolViewer } from '../stage/viewer.mjs';
+import { Mol3D } from '../stage/mol3d.mjs';
+import { parsePDB } from '../pdb.mjs';
 
 export function mountHome(ctx) {
   const { store, stage, go, runner } = ctx;
@@ -67,8 +69,8 @@ export function mountHome(ctx) {
     proteinRef: exProtein, peptide: exPeptide, siteMode: 'known', site: exProtein.site, box: exProtein.box,
     thorough: 'quick', expert: { ...EXPERT_DEFAULTS },
   });
-  const firstRun = () => (firstRunPending(adapter.env) ? ' The first prediction on this computer also downloads about 2.5 GB of model files, once.' : '');
-  const timeNote = h('p', { class: 'small muted' }, live ? `A real quick run (25 poses).${firstRun()}` : 'Takes about 7 seconds in demo mode.');
+  const firstRun = () => (firstRunPending(adapter.env) ? ' First run downloads 2.5 GB, once.' : '');
+  const timeNote = h('p', { class: 'small muted' }, live ? `Example: p53 on MDM2.${firstRun()}` : 'Example: p53 on MDM2, about 7 seconds (demo).');
 
   let exEstimate = null;
   function runExample() {
@@ -78,8 +80,8 @@ export function mountHome(ctx) {
   if (live && exProtein) {
     adapter.preview(exJob()).then(({ estimateSeconds }) => {
       exEstimate = estimateSeconds;
-      if (noGpu(adapter.env)) timeNote.textContent = `A real quick run (25 poses). This machine has no GPU, so allow tens of minutes.${firstRun()}`;
-      else if (estimateSeconds && estimateTrusted(adapter.env)) timeNote.textContent = `A real quick run (25 poses): roughly ${fmtDuration(estimateSeconds)} (an estimate for ${backend.remote ? 'the team’s computer' : 'this computer'}).${firstRun()}`;
+      if (noGpu(adapter.env)) timeNote.textContent = `A real quick run (25 poses). No GPU here: allow tens of minutes.${firstRun()}`;
+      else if (estimateSeconds && estimateTrusted(adapter.env)) timeNote.textContent = `Example: p53 on MDM2, about ${fmtDuration(estimateSeconds)}.${firstRun()}`;
     }).catch(() => {});
   }
 
@@ -129,42 +131,23 @@ export function mountHome(ctx) {
     ['04', 'Interpret', 'Contacts, hydrogen bonds and salt bridges, plus ΔΔG between two proteins.'],
   ];
 
+  // The front page is the title, three buttons and the model. Nothing else, unless something is wrong.
+  const demoTag = live ? null : h('p', { class: 'small muted' }, h('span', { class: 'badge-demo' }, 'Demo'), ' results here are simulated');
   const el = h('section', { class: 'screen home', 'aria-labelledby': 'home-title' },
     h('article', { class: 'hero-card' },
       heroCanvas,
       h('div', { class: 'hero-copy' },
-        h('p', { class: 'eyebrow' }, 'Protein–peptide docking and affinity'),
-        h('h1', { class: 'display home-title', id: 'home-title' }, 'Dock a peptide. Get a calibrated ΔG.'),
-        h('p', { class: 'lede' }, 'Diffusion-based pose sampling with a peptide-specific affinity model: MAE 1.35 kcal/mol on a leakage-free split of 865 PDBbind complexes.'),
+        h('h1', { class: 'display home-title', id: 'home-title' }, 'Dock a peptide.'),
         h('div', { class: 'row' },
           h('button', { class: 'btn primary lg', type: 'button', onClick: startNew(() => ({ setup: freshSetup() }), '/predict') }, 'New prediction'),
-          h('button', { class: 'btn ghost lg', type: 'button', onClick: runExample }, 'Run example', icon('chevron', 16))),
-        exLine,
-        exNote,
-        timeNote,
+          h('button', { class: 'btn ghost lg', type: 'button', onClick: runExample }, 'Run example', icon('chevron', 16)),
+          h('button', { class: 'btn ghost lg', type: 'button', onClick: () => go('/viewer') }, 'Viewer')),
         offlineNotice,
         setupNotice,
-        demoNotice),
-      heroLabel,
+        demoTag),
       h('div', { class: 'hero-slot stage-slot', 'data-stage-slot': '' })),
 
-    h('div', { class: 'stats reveal', role: 'list' },
-      stats.map((s) => h('div', { class: 'stat', role: 'listitem' },
-        h('div', { class: 'value nums' }, s.ref),
-        h('div', { class: 'label' }, s.label, s.tech && h('span', { class: 'tech' }, s.tech)))),
-      statsNote),
-
-    h('section', { class: 'method reveal', 'aria-labelledby': 'method-title' },
-      h('h2', { id: 'method-title' }, 'From sequence to binding mode'),
-      h('ol', { class: 'method-steps' }, method.map(([n, t, d]) => h('li', {}, h('span', { class: 'n mono' }, n), h('h3', {}, t), h('p', {}, d))))),
-
     recentSection,
-
-    h('div', { class: 'section-head reveal' }, h('h2', {}, 'Start something new')),
-    h('div', { class: 'start-row reveal' },
-      startCard('Predict binding', 'Dock a peptide to a protein and get a binding strength.', 'Docking + ΔG', 'Start predicting', startNew(() => ({ setup: freshSetup() }), '/predict'), true),
-      startCard('Compare two proteins', 'See which of two proteins a peptide prefers.', 'Selectivity, ΔΔG', 'Compare proteins', startNew(() => ({ compare: freshCompare() }), '/compare')),
-      startCard('Score a structure', 'Already have a bound pose? Score it directly.', 'Score an existing pose', 'Score a structure', startNew(() => ({ score: freshScore() }), '/score'))),
   );
 
   // Sections fade up as they scroll into view (skipped for reduced motion, and without IntersectionObserver).
@@ -176,7 +159,7 @@ export function mountHome(ctx) {
   function startCard(title, text, tech, buttonLabel, onClick, primary = false) {
     const btn = h('button', { class: 'btn', type: 'button', onClick }, buttonLabel, icon('chevron', 16));
     return h('article', { class: `start-card${primary ? ' dark' : ''}`, onClick: (e) => { if (!e.target.closest('button')) btn.click(); } },
-      h('h3', {}, title), h('p', {}, text), h('span', { class: 'tech' }, tech), btn);
+      h('h3', {}, title), btn);
   }
 
   function update() {
@@ -193,9 +176,19 @@ export function mountHome(ctx) {
 
   // The hero model: MDM2 with its p53 peptide, drawn like PyMOL and slowly turning. If the 3D viewer can't start
   // (no WebGL), the old floating canvas stays as it was.
-  let mol = null;
+  let mol = null, asciiMol = null;
   const getText = (f) => fetch(assetUrl(`data/pdb/${f}`)).then((r) => { if (!r.ok) throw new Error(f); return r.text(); });
   (async () => {
+    if (store.get().look === 'ascii') { // the same complex, drawn in characters
+      stage.setVisible(false); el.classList.add('has-viewer');
+      const [rec, pep] = await Promise.all([getText('1YCR.pdb'), getText('1YCR_peptide.pdb')]);
+      if (!alive) return;
+      asciiMol = new Mol3D(heroCanvas, { look: 'ascii' });
+      asciiMol.setReceptor(parsePDB(rec).ca);
+      asciiMol.setPeptides([{ pts: Float32Array.from(parsePDB(pep).ca.flatMap((a) => [a.x, a.y, a.z])), seq: exPeptide, layer: 'pep' }]);
+      requestAnimationFrame(() => el.classList.add('ready'));
+      return;
+    }
     mol = await createMolViewer(heroCanvas);
     if (!mol || !alive) { mol?.destroy(); mol = null; if (alive) startCanvasStage(); return; }
     stage.setVisible(false);
@@ -222,5 +215,5 @@ export function mountHome(ctx) {
     if (exProtein) loadProtein(exProtein).then(({ structure }) => { if (alive) stage.setProtein(structure); }).catch(() => {});
   }
 
-  return { el, destroy() { alive = false; unsub(); io?.disconnect(); mol?.spin(false); mol?.destroy(); } };
+  return { el, destroy() { alive = false; unsub(); io?.disconnect(); mol?.spin(false); mol?.destroy(); asciiMol?.destroy(); } };
 }

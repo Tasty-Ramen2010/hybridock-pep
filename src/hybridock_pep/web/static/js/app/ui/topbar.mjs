@@ -10,11 +10,13 @@ import { adapter } from '../adapter.mjs';
 import { openHistory } from './history.mjs';
 import { openHelp } from './help.mjs';
 import { createRamMeter } from './ram-meter.mjs';
+import { decode } from './ascii-text.mjs';
 
 const DESTINATIONS = [
   { id: 'predict', label: 'Predict', icon: 'zap' },
   { id: 'compare', label: 'Compare', icon: 'columns' },
   { id: 'score', label: 'Score', icon: 'badge' },
+  { id: 'viewer', label: 'Viewer', icon: 'cube' },
   { id: 'guide', label: 'Guide', icon: 'book' },
 ];
 
@@ -30,11 +32,11 @@ export function mountTopbar(ctx) {
   // night mode: one tap in the bar (it used to live only inside the avatar menu, where nobody looked)
   const themeBtn = h('button', { class: 'btn icon', type: 'button', onClick: () => store.set({ theme: store.get().theme === 'dark' ? 'light' : 'dark' }) });
 
-  const runPill = h('button', { class: 'btn sm primary', type: 'button', hidden: true, 'aria-label': 'Run in progress', onClick: () => go('/running') }, icon('play', 14), h('span', { class: 'label' }, 'Run in progress'));
+  const runPill = h('button', { class: 'btn sm primary', type: 'button', hidden: true, 'aria-label': 'Run in progress', onClick: () => go('/running') }, icon('play', 14), h('span', { class: 'label' }, 'Running'));
 
   // ---- the three destinations: links in the bar on a desktop, a tab bar on a phone ----
   const navLink = (d, withIcon) => h('a', { href: `#/${d.id}`, 'data-nav': d.id }, withIcon ? icon(d.icon, 24) : null, d.label);
-  const links = h('nav', { class: 'nav-links', 'aria-label': 'Sections' }, DESTINATIONS.map((d) => navLink(d, false)));
+  const links = h('nav', { class: 'nav-links', 'aria-label': 'Sections' }, DESTINATIONS.map((d, i) => { const a = navLink(d, false); a.title = `${d.label} (${i + 1})`; a.addEventListener('pointerenter', () => decode(a, { duration: 320 })); return a; }));
   document.getElementById('tabbar')?.remove();
   const tabbar = h('nav', { class: 'tabbar', id: 'tabbar', 'aria-label': 'Sections (tab bar)' }, DESTINATIONS.map((d) => navLink(d, true)));
   document.body.append(tabbar);
@@ -50,10 +52,14 @@ export function mountTopbar(ctx) {
   const lightBtn = h('button', { type: 'button', 'aria-label': 'Light appearance', onClick: () => store.set({ theme: 'light' }) }, 'Light');
   const darkBtn = h('button', { type: 'button', 'aria-label': 'Dark appearance', onClick: () => store.set({ theme: 'dark' }) }, 'Dark');
   const themeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Appearance' }, lightBtn, darkBtn);
+  const lookSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Look' },
+    h('button', { type: 'button', 'data-look': 'std', onClick: () => store.set({ look: 'std' }) }, 'Toon'),
+    h('button', { type: 'button', 'data-look': 'ascii', onClick: () => store.set({ look: 'ascii' }) }, 'ASCII'));
   const swatchBtns = ACCENTS.map((a) => h('button', { class: 'swatch', type: 'button', 'aria-label': a.name, title: a.name, onClick: () => store.set({ accent: a.id }) }));
   const nameInput = h('input', { class: 'field', id: 'user-name', type: 'text', 'aria-label': 'Your name', placeholder: 'Shown on your avatar', maxlength: '40', onInput: (e) => store.set({ userName: e.target.value.trim() }) });
   const menuPop = h('div', { class: 'popover glass', hidden: true, role: 'group', 'aria-label': 'Appearance and name' },
     h('div', { class: 'menu-row' }, h('span', { class: 'small' }, 'Appearance'), themeSeg),
+    h('div', { class: 'menu-row' }, h('span', { class: 'small' }, 'Look (A)'), lookSeg),
     h('div', { class: 'menu-row' }, h('span', { class: 'small' }, 'Accent colour'), h('div', { class: 'swatches', role: 'group', 'aria-label': 'Accent colour' }, swatchBtns)),
     h('div', { class: 'menu-row' }, h('label', { class: 'small', for: 'user-name' }, 'Your name'), nameInput),
     h('div', { class: 'menu-links' },
@@ -104,7 +110,7 @@ export function mountTopbar(ctx) {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') for (const [p, b] of allPops()) { p.hidden = true; b.setAttribute('aria-expanded', 'false'); } });
 
   root.replaceChildren(
-    h('button', { class: 'brand', type: 'button', onClick: () => go('/'), 'aria-label': 'HybriDock-Pep home' }, logo(20), 'HybriDock-Pep'),
+    h('button', { class: 'brand', type: 'button', onClick: () => go('/'), 'aria-label': 'HybriDock-Pep home' }, logo(20), h('span', { class: 'brand-text' }, 'HybriDock-Pep')),
     links,
     h('div', { class: 'topbar-actions' },
       runPill,
@@ -115,6 +121,17 @@ export function mountTopbar(ctx) {
       h('button', { class: 'btn icon bar-only', type: 'button', 'aria-label': 'Help', title: 'Help', onClick: () => openHelp() }, icon('help', 18)),
       h('div', { class: 'rel' }, avatar, menuPop)),
   );
+  // Keys (when you are not typing): 1-5 jump to a section, H home, T night mode, A ASCII look, ? help.
+  addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+    if (e.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('[role="dialog"]')) return;
+    const d = DESTINATIONS[Number(e.key) - 1];
+    if (d) go(`/${d.id}`);
+    else if (e.key === 'h') go('/');
+    else if (e.key === 't') themeBtn.click();
+    else if (e.key === 'a') store.set({ look: store.get().look === 'ascii' ? 'std' : 'ascii' });
+    else if (e.key === '?') openHelp();
+  });
   addEventListener('scroll', () => root.classList.toggle('scrolled', scrollY > 4), { passive: true });
   markCurrent();
 
@@ -122,6 +139,7 @@ export function mountTopbar(ctx) {
     const s = store.get();
     guided.setAttribute('aria-pressed', String(s.mode === 'guided'));
     expert.setAttribute('aria-pressed', String(s.mode === 'expert'));
+    lookSeg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.look === s.look)));
     lightBtn.setAttribute('aria-pressed', String(s.theme !== 'dark'));
     darkBtn.setAttribute('aria-pressed', String(s.theme === 'dark'));
     swatchBtns.forEach((b, i) => {

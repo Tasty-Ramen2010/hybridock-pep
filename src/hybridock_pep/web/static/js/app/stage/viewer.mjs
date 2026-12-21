@@ -57,6 +57,11 @@ const CHAIN_COLORS = ['#33ff33', '#cc33cc', '#33cccc', '#ffff33', '#ff9933', '#9
 const HETERO_COLOR = { N: '#3333ff', O: '#e8503c', S: '#e6c640', H: '#f0f0f0', P: '#ff8000' };
 const SS_COLOR = { h: '#d9534f', s: '#3f7fc1', c: '#9aa0aa' };
 const PEPTIDE_COLOR = '#e8a090'; // PyMOL salmon
+// The default "toon" look: a soft ribbon that shifts colour from N- to C-terminus, and a chunky sunny peptide.
+const TOON_STOPS = ['#ff6b8b', '#ff9f6b', '#c08cff', '#5fb4ff'];
+const TOON_PEPTIDE = '#ffd23f';
+const lerpHex = (a, b, t) => { const p = (h, i) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16); return '#' + [0, 1, 2].map((i) => Math.round(p(a, i) + (p(b, i) - p(a, i)) * t).toString(16).padStart(2, '0')).join(''); };
+const toonAt = (t) => { const x = Math.min(0.999, Math.max(0, t)) * (TOON_STOPS.length - 1), i = Math.floor(x); return lerpHex(TOON_STOPS[i], TOON_STOPS[i + 1], x - i); };
 const CONTACT_COLOR = '#ff6a00'; //      a receptor residue the peptide touches
 const QUIET_COLOR = '#b9bfc8'; //        everything it does not
 const COMPARE_COLOR = '#19a08c'; //      the second pose in "compare two poses"
@@ -65,6 +70,7 @@ const ATOM_STYLES = ['sticks', 'ballstick', 'spheres', 'lines']; // receptor sty
 export const POCKET_SHELL = 10; //                                  Å around the peptide that get the atom style
 
 export const COLOR_MODES = [
+  { id: 'toon', label: 'Toon' },
   { id: 'chain', label: 'Chain' },
   { id: 'element', label: 'Element' },
   { id: 'restype', label: 'Residue type' },
@@ -73,8 +79,8 @@ export const COLOR_MODES = [
 ];
 
 /** What the viewer opens with. The toolbar reads the same constant, so the controls cannot drift from it. */
-export const DEFAULT_STYLE = { receptor: 'surface', peptide: 'ballstick' };
-export const DEFAULT_COLOR_MODE = 'chain';
+export const DEFAULT_STYLE = { receptor: 'cartoon', peptide: 'ballstick' };
+export const DEFAULT_COLOR_MODE = 'toon';
 
 export const STYLES = [
   { id: 'cartoon', label: 'Cartoon' },
@@ -113,6 +119,7 @@ export async function createMolViewer(container) {
     viewer = $3Dmol.createViewer(container, { backgroundAlpha: 0, antialias: true, cartoonQuality: 6 });
   } catch { return null; }
   if (!viewer) return null;
+  container.addEventListener('wheel', (e) => e.stopPropagation(), { capture: true, passive: true }); // no scroll-zoom: the wheel scrolls the page
   return new MolViewer(viewer, $3Dmol, container);
 }
 
@@ -147,7 +154,7 @@ class MolViewer {
   setReceptor(pdbText) {
     if (this.receptor) this.v.removeModel(this.receptor);
     this.receptor = this.v.addModel(pdbText, 'pdb');
-    this.v.setViewStyle({ style: 'outline', color: 'black', width: 0.03 });
+    this.v.setViewStyle({ style: 'outline', color: '#14121f', width: 0.045 });
     this._restyle();
     this.v.zoomTo();
     this.v.render();
@@ -200,10 +207,27 @@ class MolViewer {
 
   setBoxVisible(on) { this.showBox = on; this._restyle(); this.v.render(); }
 
+  /** First and last residue number of each chain of the receptor (for the N-to-C colour ramp). */
+  _resSpan() {
+    if (this._spanOf === this.receptor && this._span) return this._span;
+    const span = new Map();
+    for (const a of this.receptor?.selectedAtoms({}) || []) {
+      const k = a.chain || '', r = span.get(k);
+      if (!r) span.set(k, [a.resi, a.resi]); else { r[0] = Math.min(r[0], a.resi); r[1] = Math.max(r[1], a.resi); }
+    }
+    this._spanOf = this.receptor; this._span = span;
+    return span;
+  }
+
   /** A colour function for one model, following the active colour mode. */
   _colorFunc(role) {
     const mode = this.colorMode;
     if (role === 'ghost') return () => COMPARE_COLOR;
+    if (mode === 'toon') {
+      if (role === 'peptide') return (atom) => (atom.elem === 'N' ? '#6ea8ff' : atom.elem === 'O' ? '#ff6b5e' : TOON_PEPTIDE);
+      const span = this._resSpan();
+      return (atom) => { const r = span.get(atom.chain || ''); return toonAt(r ? (atom.resi - r[0]) / Math.max(1, r[1] - r[0]) : 0); };
+    }
     if (mode === 'restype') return (atom) => RES_CLASS_COLOR[resClass(atom.resn)];
     if (mode === 'ss') return (atom) => SS_COLOR[atom.ss] || SS_COLOR.c;
     if (mode === 'chain') {
@@ -235,7 +259,7 @@ class MolViewer {
       case 'spheres': return { sphere: { scale: 0.9, ...c } };
       case 'lines': return { line: { linewidth: 2, ...c } };
       case 'surface': return { cartoon: { ...c, opacity: 0.9, thickness: 0.3, ...(trace ? { style: 'trace' } : {}) } }; // the surface itself is added separately
-      default: return { cartoon: { ...c, thickness: 0.4, arrows: true, ...(trace ? { style: 'trace', thickness: 0.3 } : {}) } };
+      default: return { cartoon: { ...c, thickness: 0.55, arrows: true, ...(trace ? { style: 'trace', thickness: 0.3 } : {}) } };
     }
   }
 

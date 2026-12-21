@@ -41,6 +41,9 @@ const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b
 const css = (c) => `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`;
 
 /** Turn a structure into smooth tube geometry (Catmull-Rom through the C-alpha trace). */
+const TOON_N = 10;
+const TOON_STOPS = [[255, 107, 139], [255, 159, 107], [192, 140, 255], [95, 180, 255]];
+const toonColor = (t) => { const x = Math.min(0.999, Math.max(0, t)) * (TOON_STOPS.length - 1), i = Math.floor(x), f = x - i; return TOON_STOPS[i].map((v, k) => v + (TOON_STOPS[i + 1][k] - v) * f); };
 function buildTube(structure) {
   const ca = structure.ca;
   const sub = ca.length > 900 ? 2 : ca.length > 450 ? 3 : 4;
@@ -66,6 +69,7 @@ function buildTube(structure) {
     tone.push(t);
     segs.push(pts.length / 3 - 2);
   }
+  for (let i = 0; i < tone.length; i++) tone[i] = Math.min(TOON_N - 1, Math.floor((i / tone.length) * TOON_N)); // colour by position, N- to C-terminus
   return { pts: Float32Array.from(pts), ptCA: Int32Array.from(ptCA), tone: Uint8Array.from(tone), segs: Int32Array.from(segs), n: pts.length / 3 };
 }
 
@@ -73,7 +77,7 @@ export class Stage {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
-    this.level = 0; this._slow = 0; this._lastDrawAt = 0; this._hiddenAt = 0; this._occluded = false;
+    this.level = 0; this._slow = 0; this._lastDrawAt = 0; this._hiddenAt = 0; this._occluded = false; this._scrollAt = 0;
     this.dpr = Math.min(window.devicePixelRatio || 1, QUALITY[0].dpr);
     this.W = 0; this.H = 0;
 
@@ -124,14 +128,14 @@ export class Stage {
 
   _buildPalettes() {
     const { protein, bg, peptide } = this.col;
-    const tones = [-0.07, 0.0, 0.07, -0.035, 0.035];
     const white = [255, 255, 255], black = [0, 0, 0];
-    this.pal = tones.map((tn) => {
-      const base = tn < 0 ? mix(protein, black, -tn) : mix(protein, white, tn);
+    void protein;
+    this.pal = Array.from({ length: TOON_N }, (_, ti) => {
+      const base = toonColor(ti / (TOON_N - 1));
       const body = [], sheen = [];
       for (let b = 0; b < 16; b++) {
         const depth = b / 15;
-        const haze = 0.66 * Math.pow(1 - depth, 1.25);
+        const haze = 0.5 * Math.pow(1 - depth, 1.25);
         body.push(css(mix(base, bg, haze)));
         sheen.push(css(mix(mix(base, white, this.dark ? 0.4 : 0.5), bg, haze)));
       }
@@ -140,8 +144,9 @@ export class Stage {
     const pBody = [], pSheen = [];
     for (let b = 0; b < 16; b++) {
       const haze = 0.3 * Math.pow(1 - b / 15, 1.2);
-      pBody.push(css(mix(peptide, bg, haze)));
-      pSheen.push(css(mix(mix(peptide, white, 0.55), bg, haze)));
+      const sun = [255, 210, 63]; void peptide;
+      pBody.push(css(mix(sun, bg, haze)));
+      pSheen.push(css(mix(mix(sun, white, 0.55), bg, haze)));
     }
     this.pepPal = { body: pBody, sheen: pSheen };
   }
@@ -314,6 +319,7 @@ export class Stage {
     const gap = now - this._lastDrawAt;
     this._lastDrawAt = now;
     if (gap > 500 || this.dragging) return; // a pause (tab switch, sheet) says nothing about speed
+    if (now - this._scrollAt < 600) return; // scrolling makes the page busy for a moment; that is not a slow machine
     const target = 1000 / QUALITY[this.level].fps;
     this._slow = gap > target * 1.45 ? this._slow + 1 : Math.max(0, this._slow - 1);
     if (this._slow >= 24 && this.level < QUALITY.length - 1) {
@@ -486,8 +492,12 @@ export class Stage {
     const segs = P.segs, nSeg = segs.length, nPep = ps ? ps.m - 1 : 0, total = nSeg + nPep;
     if (!this._order || this._order.length < total) { this._order = new Int32Array(total); this._keys = new Float32Array(total); }
     const order = this._order.subarray(0, total), keys = this._keys;
-    for (let s = 0; s < nSeg; s++) { order[s] = s; keys[s] = vz[segs[s]] + vz[segs[s] + 1]; }
-    for (let j = 0; j < nPep; j++) { order[nSeg + j] = nSeg + j; keys[nSeg + j] = ps.z[j] + ps.z[j + 1]; }
+    // Depth keys are eased over frames, so two pieces at nearly the same depth cannot swap places every frame (the shimmer).
+    const fresh = !this._keysOk || this._keysOk < total; // a new or bigger buffer starts from the raw depths
+    const ease = fresh ? 1 : 0.35;
+    for (let s = 0; s < nSeg; s++) { const raw = vz[segs[s]] + vz[segs[s] + 1]; keys[s] = fresh ? raw : keys[s] + (raw - keys[s]) * ease; order[s] = s; }
+    for (let j = 0; j < nPep; j++) { const raw = ps.z[j] + ps.z[j + 1]; keys[nSeg + j] = fresh ? raw : keys[nSeg + j] + (raw - keys[nSeg + j]) * ease; order[nSeg + j] = nSeg + j; }
+    this._keysOk = total;
     order.sort((a, b) => keys[a] - keys[b]);
 
     ctx.lineCap = 'round';
@@ -504,13 +514,14 @@ export class Stage {
         const f = (sf[i] + sf[i + 1]) / 2;
         const w = Math.max(1.3, pw * f);
         const dof = QUALITY[this.level].dof ? smoothstep(0.32, 1.15, Math.abs(zn - FOCUS)) * (this.reduced ? 0.5 : 1) : 0;
-        const pal = this.pal[P.tone[i] % 5];
+        const pal = this.pal[P.tone[i] % TOON_N];
         const a = A; // depth is carried by the colour (it fades to the page): translucent strokes would stack into beads at every joint
         ctx.beginPath(); ctx.moveTo(sx[i], sy[i]); ctx.lineTo(sx[i + 1], sy[i + 1]);
         if (dof > 0.03) { // out of focus: a wide, faint stroke underneath
           ctx.globalAlpha = a * 0.16 * dof; ctx.strokeStyle = pal.body[bucket]; ctx.lineWidth = w * (1 + dof * 1.8); ctx.stroke();
         }
-        ctx.globalAlpha = a; ctx.strokeStyle = pal.body[bucket]; ctx.lineWidth = w; ctx.stroke();
+        ctx.globalAlpha = a; ctx.strokeStyle = 'rgba(14,10,28,0.9)'; ctx.lineWidth = w + 2.6; ctx.stroke(); // the toon outline
+        ctx.strokeStyle = pal.body[bucket]; ctx.lineWidth = w; ctx.stroke();
       } else {
         const j = id - nSeg;
         const zn = clamp((ps.z[j] + ps.z[j + 1]) / (2 * R), -1.2, 1.2);
@@ -519,10 +530,11 @@ export class Stage {
         const w = Math.max(3.5, pw * peptideThick * f * Math.sqrt(ps.sc));
         const a = A * pep.alpha;
         ctx.beginPath(); ctx.moveTo(ps.sx[j], ps.sy[j]); ctx.lineTo(ps.sx[j + 1], ps.sy[j + 1]);
-        ctx.globalAlpha = a; ctx.strokeStyle = this.pepPal.body[bucket]; ctx.lineWidth = w; ctx.stroke();
+        ctx.globalAlpha = a; ctx.strokeStyle = 'rgba(14,10,28,0.9)'; ctx.lineWidth = w + 2.6; ctx.stroke();
+        ctx.strokeStyle = this.pepPal.body[bucket]; ctx.lineWidth = w; ctx.stroke();
         if (j % ps.sub === 0) {
           ctx.globalAlpha = a; ctx.fillStyle = this.pepPal.body[bucket];
-          ctx.beginPath(); ctx.arc(ps.sx[j], ps.sy[j], w * 0.62, 0, 6.2832); ctx.fill();
+          ctx.beginPath(); ctx.arc(ps.sx[j], ps.sy[j], w * 0.62, 0, 6.2832); ctx.fill(); ctx.strokeStyle = 'rgba(14,10,28,0.9)'; ctx.lineWidth = 2; ctx.stroke();
           ctx.globalAlpha = a * 0.7; ctx.fillStyle = this.pepPal.sheen[bucket];
           ctx.beginPath(); ctx.arc(ps.sx[j] - w * 0.18, ps.sy[j] - w * 0.2, w * 0.2, 0, 6.2832); ctx.fill();
         }
@@ -616,7 +628,11 @@ export class Stage {
   _bindEvents() {
     const cv = this.canvas;
     this._onResize = () => this.resize();
-    this._onScroll = () => { if (this._scrollQueued) return; this._scrollQueued = true; requestAnimationFrame(() => { this._scrollQueued = false; this._measure(); }); };
+    this._onScroll = () => {
+      this._scrollAt = performance.now();
+      if (this._scrollQueued) return;
+      this._scrollQueued = true; requestAnimationFrame(() => { this._scrollQueued = false; this._measure(); });
+    };
     addEventListener('resize', this._onResize);
     addEventListener('scroll', this._onScroll, true);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) this.invalidate(); });
